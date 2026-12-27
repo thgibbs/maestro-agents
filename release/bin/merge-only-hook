@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""The merge-only release hook: `merge-only-hook COMMAND`, for any project that merges its PRs through the release
+train and never deploys them. A project uses it by naming it as its project.json's "hook" and listing its `repos`
+there; nothing about any project is in this code.
+
+The controller writes one JSON request to stdin and reads one JSON reply from stdout. The contract is
+docs/hook-contract.md (contract_version 1). Like every hook, this one only reads: the merge it returns is run by the
+controller. Stdlib only, Python 3.11 or later.
+
+- Settings: the `repos` of the project's project.json, in ~/.maestro/projects/PROJECT/ (MAESTRO_PROJECT_ROOT/PROJECT/
+  when that's set). It's found by the project the request names, never by TRAIN_PROJECT_FILE or the working directory:
+  another project's process loads this one's config too, with its own environment. A merge-only.json beside it is needed
+  only to name a github_author who isn't the repos' owner, or by a project.json from before `repos`:
+
+      {"github_owner": "OWNER",
+       "github_author": "LOGIN",       optional: whose PRs are the owner's own (default: github_owner)
+       "repos": {"KEY": {"github": "NAME", "checkout": "~/src/NAME"}}}
+
+  Every repo merges only. A missing, unknown or wrong setting refuses the command and says what to fix.
+- merge: a merge commit of the PR at exactly the head the controller asked for. GitHub refuses it if the head has
+  moved, and the controller then leaves the PR approved for its next train.
+- Never deploys: every command that belongs to a pin or a deploy is refused.
+"""
+
+import json
+import os
+import re
+import sys
+
+CONTRACT_VERSION = 1
+SETTINGS_FILE = "merge-only.json"
+MERGE_TIMEOUT = 120
+SHAPE = '{"github_owner": "OWNER", "repos": {"KEY": {"github": "NAME", "checkout": "~/src/NAME"}}}'
+# The contract's own patterns (hook_schema.json), checked here so a refusal names the setting.
+PROJECT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+REPO_KEY = re.compile(r"[A-Za-z0-9]+")
+GITHUB_LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,99}")
+GITHUB_NAME = re.compile(r"[A-Za-z0-9._-]{1,100}")
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+class HookError(Exception):
+    """The hook can't answer: it exits 1 with this line, and the controller refuses the step."""
+
+
+# --- settings ------------------------------------------------------------------------------
+
+def settings_path(project):
+    if not isinstance(project, str) or not PROJECT_NAME.fullmatch(project):
+        raise HookError(f"the request names no usable project ({project!r})")
+    root = os.environ.get("MAESTRO_PROJECT_ROOT") or os.path.join("~", ".maestro", "projects")
+    return os.path.join(os.path.expanduser(root), project, SETTINGS_FILE)
+
+
+def check_fields(where, data, required, optional=()):
+    if not isinstance(data, dict):
+        raise HookError(f"{where} must be an object with {', '.join(required)}")
+    missing = [name for name in required if name not in data]
+    if missing:
+        raise HookError(f"{where} lacks {', '.join(missing)}: add it")
+    unknown = [name for name in data if name not in (*required, *optional)]
+    if unknown:
+        raise HookError(f"{where} has {', '.join(unknown)}, which isn't a setting: remove it "
+                        f"(the settings are {', '.join((*required, *optional))})")
+
+
+def check_text(where, value, pattern, what):
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise HookError(f"{where} is {value!r}: it must be {what}")
+    return value
+
+
+def no_repeats(pairs):
+    """A JSON object's dict. json.load would keep only the last of a repeated key, dropping a repo without a word."""
+    data = {}
+    for key, value in pairs:
+        if key in data:
+            raise HookError(f"the settings have {key!r} twice in one object: remove or rename one")
+        data[key] = value
+    return data
+
+
+def project_repos(project):
+    """The `repos` of the project's project.json, or None when it lists none or isn't there."""
+    path = os.path.join(os.path.dirname(settings_path(project)), "project.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle, object_pairs_hook=no_repeats)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, HookError) as error:
+        raise HookError(f"project.json can't be read: {error} (in {path})") from None
+    return data.get("repos") if isinstance(data, dict) else None
+
+
+def from_project(project, repos):
+    """The settings from project.json's repos: merge-only.json's own shape, so one set of checks reads both. Only
+    github_author still comes from merge-only.json, when there is one."""
+    path = settings_path(project)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            old = json.load(handle, object_pairs_hook=no_repeats)
+    except FileNotFoundError:
+        old = {}
+    except (OSError, ValueError, HookError) as error:
+        raise HookError(f"the settings can't be read: {error} (in {path})") from None
+    if not isinstance(repos, dict) or not repos:
+        raise HookError("repos in project.json must name at least one repo")
+    owners, settings = {}, {}
+    for key, repo in repos.items():
+        check_fields(f"repos.{key}", repo, ("github", "checkout", "deploys"), ("release",))  # release is the controller's (#1591)
+        owner, slash, name = str(repo["github"]).partition("/")
+        if not slash:
+            raise HookError(f"repos.{key}.github is {repo['github']!r}: it must be OWNER/NAME")
+        owners.setdefault(owner.lower(), owner)
+        settings[key] = {"github": name, "checkout": repo["checkout"]}
+    if len(owners) > 1:
+        raise HookError(f"repos are under {' and '.join(owners.values())}: a project's repos share one GitHub owner")
+    author = old.get("github_author") if isinstance(old, dict) else None
+    return checked_settings({"github_owner": next(iter(owners.values())), "repos": settings,
+                             **({"github_author": author} if author is not None else {})})
+
+
+def read_settings(project):
+    """{"owner", "author", "repos": {key: {"github", "checkout"}}}, checked whole. Raises HookError, naming the
+    setting to fix, and the file last: the controller keeps only the first 300 characters of a refusal."""
+    path = settings_path(project)
+    repos = project_repos(project)
+    if repos is not None:
+        try:
+            return from_project(project, repos)
+        except HookError as error:
+            raise HookError(f"{error} (in {os.path.join(os.path.dirname(path), 'project.json')})") from None
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return checked_settings(json.load(handle, object_pairs_hook=no_repeats))
+    except FileNotFoundError:
+        raise HookError(f"no settings file: write one like {SHAPE} at {path}") from None
+    except (OSError, ValueError) as error:
+        raise HookError(f"the settings can't be read: {error} (in {path})") from None
+    except HookError as error:
+        raise HookError(f"{error} (in {path})") from None
+
+
+def checked_settings(data):
+    check_fields("the settings", data, ("github_owner", "repos"), ("github_author",))
+    owner = check_text("github_owner", data["github_owner"], GITHUB_LOGIN, "a GitHub user or organization")
+    author = check_text("github_author", data.get("github_author", owner), GITHUB_LOGIN, "a GitHub login")
+    if not isinstance(data["repos"], dict) or not data["repos"]:
+        raise HookError(f"repos must name at least one repo, as in {SHAPE}")
+    repos, named, folders = {}, {}, {}
+    for key, repo in data["repos"].items():
+        where = f"repos.{key}"
+        if not REPO_KEY.fullmatch(key):
+            raise HookError(f"{where}: a repo's key is ASCII letters and digits only")
+        check_fields(where, repo, ("github", "checkout"))
+        github = check_text(f"{where}.github", repo["github"], GITHUB_NAME, "the repo's GitHub name, without its owner")
+        if github.lower() in named:
+            raise HookError(f"{where}.github is {github}, which repos.{named[github.lower()]} already names")
+        named[github.lower()] = key
+        checkout = os.path.expanduser(repo["checkout"]) if isinstance(repo["checkout"], str) else ""
+        if not os.path.isabs(checkout):
+            raise HookError(f"{where}.checkout is {repo['checkout']!r}: it must be an absolute or ~ path")
+        if not os.path.isdir(os.path.join(checkout, ".git")):
+            raise HookError(f"{where}.checkout isn't a repo's main checkout: clone {owner}/{github} at {checkout}, or "
+                            "fix the path")
+        # The folder itself, not its spelling: a symlink or another case can name one checkout twice.
+        found = os.stat(checkout)
+        folder = (found.st_dev, found.st_ino)
+        if folder in folders:
+            raise HookError(f"{where}.checkout is {checkout}, which is already repos.{folders[folder]}'s: give each "
+                            "repo its own checkout")
+        folders[folder] = key
+        repos[key] = {"github": github, "checkout": checkout}
+    return {"owner": owner, "author": author, "repos": repos}
+
+
+# --- the commands --------------------------------------------------------------------------
+
+# The contract wants every text. A project with no deploying repo has no hold, pin or deploy to say one about.
+NO_DEPLOY = "this project only merges: it has no deploy"
+TEXTS = {name: NO_DEPLOY for name in (
+    "override-not-owner", "override-nothing", "override-way", "override-recorded", "deploy-now-recorded",
+    "offer-nothing", "offer-started", "offer-not-held", "override-warning", "override-reason", "overridden",
+    "held-window", "deploy-now-caveat", "override-label", "override-confirm", "cleanup-kind", "cleanup-subject",
+    "cleanup-attention", "stop-wait", "dry-run-pin", "pin-dry-run", "process-kinds")}
+
+
+def config(request, settings):
+    return {
+        "github_owner": settings["owner"],
+        "github_author": settings["author"],
+        "repos": {key: {"github": repo["github"], "deploys": False} for key, repo in settings["repos"].items()},
+        "deploy_order": [],
+        "script_name": "gh pr merge",
+        "texts": TEXTS,
+        "known_flakes": [],
+        # gh's own refusal, which it follows with hints about flags the train never uses.
+        "refusal_prefixes": ["X Pull request"],
+        "run_hold_pattern": None,
+        "deploy_workflow": None,
+        "push_workflows": {},
+        "watched_dispatch_workflows": [],
+        "rerun_workflows": {},
+        "coordinator_repo": None,
+        "coordinator_test_dir": None,
+        "summary_line": None,
+        "override_repos": [],
+        "resumable_repos": [],
+        "pin_key": "pin",
+        "retryable_pin_problems": [],
+        "repo_roots": {key: repo["checkout"] for key, repo in settings["repos"].items()},
+    }
+
+
+def prepare(request, _settings):
+    """A merge happens on GitHub, so it needs nothing first, and the checkout is left alone."""
+    return {"next": {"kind": "done", "held": None, "commands": [], "checkout": None}}
+
+
+def merge(request, settings):
+    """The PR's merge commit at request's head, never a squash or a rebase. --match-head-commit has GitHub refuse any
+    other head. Its rehearsal only reads the PR: gh has no dry run of a merge."""
+    key, _, number = request["item"].partition("#")
+    if key not in settings["repos"]:
+        raise HookError(f"{request['item']}: {key} isn't in repos in {settings_path(request['project'])}")
+    repo = f"{settings['owner']}/{settings['repos'][key]['github']}"
+    head = request["head"]
+    if request["preview"]:
+        return {"step": {"name": "gh pr merge", "argv": ["gh", "pr", "merge", number, "-R", repo, "--merge"]}}
+    if not isinstance(head, str) or not FULL_SHA.fullmatch(head):
+        raise HookError(f"{request['item']}: a merge needs the approved head's full SHA, not {head!r}")
+    # The gh the controller pinned for its children, as release/ runs it, else PATH's.
+    gh = os.environ.get("TRAIN_GH") or "gh"
+    if request["dry_run"]:
+        argv = [gh, "pr", "view", number, "-R", repo, "--json", "number,state,headRefOid,mergeable"]
+    else:
+        argv = [gh, "pr", "merge", number, "-R", repo, "--merge", "--match-head-commit", head]
+    return {"step": {"name": "gh pr merge", "argv": argv, "timeout": MERGE_TIMEOUT}}
+
+
+def classify(request, _settings):
+    return {"tests": [{"owner": request["run_repo"], "prefix": "Flaky"} for _ in request["tests"]]}
+
+
+def deploy_times(request, _settings):
+    """Asked on each facts pass, whatever deploys: nothing here does, so there's nothing to measure."""
+    return {"deploy_time": {}}
+
+
+def never_deploys(request):
+    """Every command of a pin or a deploy. The controller asks none for a project with no deploying repo, so one that
+    arrives is a mistake, and any answer could read as leave to go on."""
+    asked = f"{request['command']} {request['step']}" if "step" in request else request["command"]
+    raise HookError(f"refusing {asked}: {request['project']} only merges, and nothing here deploys it")
+
+
+ANSWERED = {"config": config, "prepare": prepare, "merge": merge, "classify": classify, "deploy-times": deploy_times}
+REFUSED = ("pin", "pin-result", "pin-cleanup", "holds", "deploy", "progress", "verdict", "recover", "running-code")
+COMMANDS = (*ANSWERED, *REFUSED)
+
+
+def answer(command, request):
+    """The command's reply. A pin or deploy command is refused whatever the settings say; every other one is answered
+    only with good settings."""
+    if command in REFUSED or (command == "prepare" and request["step"] != "merge"):
+        never_deploys(request)
+    return ANSWERED[command](request, read_settings(request["project"]))
+
+
+def refuse(text, code=2):
+    sys.stderr.write("merge-only-hook: " + " ".join(str(text).split()) + "\n")
+    return code
+
+
+def main(argv):
+    command = argv[1] if len(argv) == 2 else None
+    if command not in COMMANDS:
+        return refuse(f"unknown command {command!r}; the commands are {', '.join(COMMANDS)}")
+    try:
+        request = json.load(sys.stdin)
+    except ValueError as error:
+        return refuse(f"{command}: the request is not JSON: {error}")
+    if not isinstance(request, dict):
+        return refuse(f"{command}: the request is not a JSON object")
+    if request.get("contract_version") != CONTRACT_VERSION:
+        return refuse(f"{command}: the request speaks contract_version {request.get('contract_version')!r}; "
+                      f"this hook speaks {CONTRACT_VERSION}")
+    if request.get("command") != command:
+        return refuse(f"{command}: the request is for {request.get('command')!r}")
+    try:
+        reply = answer(command, request)
+    except HookError as error:
+        return refuse(error, 1)
+    except (KeyError, TypeError, ValueError) as error:
+        return refuse(f"{command}: the request can't be answered: {error!r}", 1)
+    sys.stdout.write(json.dumps({"contract_version": CONTRACT_VERSION, **reply}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

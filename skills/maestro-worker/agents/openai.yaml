@@ -1,0 +1,5 @@
+interface:
+  display_name: "Maestro worker rules"
+  short_description: "Maestro's rules for an agent it controls, run only by Maestro"
+policy:
+  allow_implicit_invocation: false

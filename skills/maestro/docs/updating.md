@@ -1,0 +1,77 @@
+# Updating Maestro
+
+Run this in your own terminal. It updates every project on the machine:
+
+```
+~/.claude/skills/maestro/bin/maestro update
+```
+
+1. It fetches `main` from the repo your Maestro was cloned from, and lists what's new.
+2. It stops, with nothing changed, if the checkout has local changes or isn't on `main`, or a release train is moving it.
+3. It copies each project's `maestro.db` and `train.db` to a new folder in `~/.maestro/updates/`. If anything can't be
+   copied, it stops there. The newest five updates' copies are kept.
+4. It moves the checkout forward.
+5. It restarts each project's page and forwarder, and tells its release controller to restart once its train is quiet. A
+   service you turned off stays off.
+6. It checks which version each one runs, and prints anything left for you to do, such as a `maestro setup` step.
+
+Trakker and running agents keep going. If something didn't restart, run it again: it only restarts what's still on older
+code. It exits 0 when it's done, 2 when it changed nothing, and 4 when something is left to do.
+
+## Going back
+
+The update prints a folder with the version it left (`version.txt`), the copies, and where each came from
+(`stores.txt`). In these steps, `COPY` is that folder and `PROJECT` a project's name. Do steps 2 and 4 for every project.
+
+1. **Close Trakker and your agents**, so nothing writes to the data.
+2. **Stop the services.**
+
+   | | Linux, WSL2 | macOS |
+   |---|---|---|
+   | Forwarder | `systemctl --user stop maestro-forward-PROJECT` | `launchctl bootout gui/$UID/com.maestro.forward.PROJECT` |
+   | Release controller | `systemctl --user stop maestro-train-PROJECT` | `launchctl bootout gui/$UID/com.maestro.train.PROJECT` |
+   | Page, as a service | `systemctl --user stop maestro-page-PROJECT` | `launchctl bootout gui/$UID/com.maestro.page.PROJECT` |
+
+   A page that isn't a service is the process whose `pid` is in `ui.json`, beside the project's `maestro.db`. Stop it with
+   `kill`.
+3. **Go back to the version you left:**
+
+   ```
+   git -C ~/.claude/skills/maestro checkout -B main "$(cat COPY/version.txt)"
+   ```
+4. **Start the services again.** On Linux, use `start` in place of `stop`. On macOS, for each one:
+   `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.maestro.forward.PROJECT.plist`. Start a page that isn't a
+   service with `~/.claude/skills/maestro/bin/maestro-ui-restart PROJECT`. If `launchctl bootstrap` fails with an error 5 or
+   37, macOS is still stopping the service: wait a few seconds and run it again.
+5. **Check that the older version can read the data:**
+
+   ```
+   MAESTRO_PROJECT=PROJECT ~/.claude/skills/maestro/bin/maestro queue
+   TRAIN_PROJECT=PROJECT train controller ping
+   ```
+
+   If both answer and the second doesn't say `HALTED`, you're done and nothing was lost.
+
+Until you run the update again, you stay on that version.
+
+### If the older version refuses the data
+
+The newer version changed the data's format, so the copies have to go back. **Everything recorded since the update is
+lost.** Stop the project's services again (step 2). For each of its lines in `COPY/stores.txt`, with `STORE` the path at
+the end of the line and `FILE` the name at its start:
+
+```
+mkdir "STORE.newer"
+mv STORE STORE-wal STORE-shm "STORE.newer/"
+cp COPY/FILE STORE && chmod 600 STORE
+```
+
+`mv` may say there's no `-wal` or `-shm` file, which is fine. The newer data stays in `STORE.newer`. If the controller had
+halted, clear that before starting it:
+
+```
+TRAIN_PROJECT=PROJECT train halt replay
+TRAIN_PROJECT=PROJECT train halt clear
+```
+
+Then start the services (step 4) and check again (step 5).

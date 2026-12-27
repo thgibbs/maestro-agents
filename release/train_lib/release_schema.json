@@ -1,0 +1,156 @@
+{
+  "title": "Maestro release command contract",
+  "description": "docs/release-command.md says what each command and field is for. requests are what Maestro sends after the envelope (contract_version, command, project, repo); replies are what the command prints. A repo that never deploys answers status with reply_never_deploys. Replies may carry fields this file doesn't name: Maestro ignores them.",
+  "contract_version": 1,
+  "$defs": {
+    "sha": {"type": "string", "pattern": "^[0-9a-f]{40}$", "maxLength": 40},
+    "time": {
+      "type": "string", "maxLength": 20,
+      "pattern": "^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$"
+    },
+    "pr_number": {"type": "integer", "minimum": 1},
+    "said": {"type": "string", "pattern": "\\S"},
+    "log": {"type": "string", "pattern": "^(https://|/)\\S"},
+    "pr_waiting": {
+      "type": "object",
+      "required": ["pr", "head", "state", "since", "detail"],
+      "properties": {
+        "pr": {"$ref": "#/$defs/pr_number"}, "head": {"$ref": "#/$defs/sha"}, "state": {"const": "waiting"},
+        "since": {"$ref": "#/$defs/time"}, "detail": {"$ref": "#/$defs/said"}, "reason": {"type": "string"},
+        "log": {"$ref": "#/$defs/log"}
+      }
+    },
+    "pr_failed": {
+      "type": "object",
+      "required": ["pr", "head", "state", "since", "reason"],
+      "properties": {
+        "pr": {"$ref": "#/$defs/pr_number"}, "head": {"$ref": "#/$defs/sha"}, "state": {"const": "failed"},
+        "since": {"$ref": "#/$defs/time"}, "detail": {"type": "string"}, "reason": {"$ref": "#/$defs/said"},
+        "log": {"$ref": "#/$defs/log"}
+      }
+    },
+    "pr_held": {
+      "type": "object",
+      "required": ["pr", "head", "state", "since"],
+      "properties": {
+        "pr": {"$ref": "#/$defs/pr_number"}, "head": {"$ref": "#/$defs/sha"}, "state": {"const": "held"},
+        "since": {"$ref": "#/$defs/time"}, "detail": {"type": "string"}, "reason": {"type": "string"},
+        "log": {"$ref": "#/$defs/log"}
+      }
+    },
+    "prs": {
+      "type": "array",
+      "items": {"oneOf": [{"$ref": "#/$defs/pr_waiting"}, {"$ref": "#/$defs/pr_failed"}, {"$ref": "#/$defs/pr_held"}]}
+    },
+    "deploy_waiting": {
+      "type": "object",
+      "required": ["sha", "state", "started_at", "detail"],
+      "properties": {
+        "sha": {"$ref": "#/$defs/sha"}, "state": {"const": "waiting"}, "started_at": {"$ref": "#/$defs/time"},
+        "detail": {"$ref": "#/$defs/said"}, "reason": {"type": "string"}, "log": {"$ref": "#/$defs/log"}
+      }
+    },
+    "deploy_deploying": {
+      "type": "object",
+      "required": ["sha", "state", "started_at"],
+      "properties": {
+        "sha": {"$ref": "#/$defs/sha"}, "state": {"const": "deploying"}, "started_at": {"$ref": "#/$defs/time"},
+        "detail": {"type": "string"}, "reason": {"type": "string"}, "log": {"$ref": "#/$defs/log"}
+      }
+    },
+    "deploy_live": {
+      "type": "object",
+      "required": ["sha", "state", "started_at"],
+      "properties": {
+        "sha": {"$ref": "#/$defs/sha"}, "state": {"const": "live"}, "started_at": {"$ref": "#/$defs/time"},
+        "detail": {"type": "string"}, "reason": {"type": "string"}, "log": {"$ref": "#/$defs/log"}
+      }
+    },
+    "deploy_failed": {
+      "type": "object",
+      "required": ["sha", "state", "started_at", "reason"],
+      "properties": {
+        "sha": {"$ref": "#/$defs/sha"}, "state": {"const": "failed"}, "started_at": {"$ref": "#/$defs/time"},
+        "detail": {"type": "string"}, "reason": {"$ref": "#/$defs/said"}, "log": {"$ref": "#/$defs/log"}
+      }
+    },
+    "deploy_unknown": {
+      "type": "object",
+      "required": ["sha", "state", "started_at", "reason"],
+      "properties": {
+        "sha": {"$ref": "#/$defs/sha"}, "state": {"const": "unknown"}, "started_at": {"$ref": "#/$defs/time"},
+        "detail": {"type": "string"}, "reason": {"$ref": "#/$defs/said"}, "log": {"$ref": "#/$defs/log"}
+      }
+    },
+    "taken": {
+      "type": "object",
+      "required": ["contract_version", "accepted"],
+      "properties": {"contract_version": {"const": 1}},
+      "oneOf": [
+        {"type": "object", "properties": {"accepted": {"type": "boolean", "const": true}, "reason": {"type": "string"}}},
+        {"type": "object", "required": ["reason"],
+         "properties": {"accepted": {"type": "boolean", "const": false}, "reason": {"$ref": "#/$defs/said"}}}
+      ]
+    }
+  },
+  "commands": {
+    "merge": {
+      "timeout": 30,
+      "request": {
+        "type": "object", "required": ["pr", "head"], "additionalProperties": false,
+        "properties": {"pr": {"$ref": "#/$defs/pr_number"}, "head": {"$ref": "#/$defs/sha"}}
+      },
+      "reply": {"$ref": "#/$defs/taken"}
+    },
+    "deploy": {
+      "timeout": 30,
+      "request": {
+        "type": "object", "required": ["sha", "request"], "additionalProperties": false,
+        "properties": {"sha": {"$ref": "#/$defs/sha"}, "request": {"$ref": "#/$defs/said"}}
+      },
+      "reply": {"$ref": "#/$defs/taken"}
+    },
+    "stop": {
+      "timeout": 30,
+      "request": {
+        "type": "object", "required": ["pr", "head"], "additionalProperties": false,
+        "properties": {"pr": {"$ref": "#/$defs/pr_number"}, "head": {"$ref": "#/$defs/sha"}}
+      },
+      "reply": {"$ref": "#/$defs/taken"}
+    },
+    "hold": {
+      "timeout": 30,
+      "request": {
+        "type": "object", "required": ["on"], "additionalProperties": false,
+        "properties": {"on": {"type": "boolean"}}
+      },
+      "reply": {"$ref": "#/$defs/taken"}
+    },
+    "status": {
+      "timeout": 30,
+      "request": {"type": "object", "additionalProperties": false},
+      "reply": {
+        "type": "object",
+        "required": ["contract_version", "prs", "live", "deploy", "hold"],
+        "properties": {
+          "contract_version": {"const": 1},
+          "prs": {"$ref": "#/$defs/prs"},
+          "live": {"oneOf": [{"$ref": "#/$defs/sha"}, {"type": "null"}]},
+          "deploy": {
+            "oneOf": [
+              {"type": "null"},
+              {"$ref": "#/$defs/deploy_waiting"}, {"$ref": "#/$defs/deploy_deploying"}, {"$ref": "#/$defs/deploy_live"},
+              {"$ref": "#/$defs/deploy_failed"}, {"$ref": "#/$defs/deploy_unknown"}
+            ]
+          },
+          "hold": {"type": ["boolean", "null"]}
+        }
+      },
+      "reply_never_deploys": {
+        "type": "object",
+        "required": ["contract_version", "prs"],
+        "properties": {"contract_version": {"const": 1}, "prs": {"$ref": "#/$defs/prs"}}
+      }
+    }
+  }
+}

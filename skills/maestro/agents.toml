@@ -1,0 +1,121 @@
+# Which agent, model and effort run each kind of task (skills/maestro/codex-plan.md, "The agents file"). Maestro reads
+# this file from the checkout it runs from, at each launch and escalation. `maestro agents` prints it. A change is a PR
+# like any other, and a test in the pin run loads it through the same checks launch uses.
+
+# Which agent runs a task when the owner doesn't name one.
+default_agent = "claude"
+
+# The default reviewer and models Maestro's own reviews run on (#737, #946, docs/maestro-review-plan.md): one place,
+# read at each round's request and recorded on the round. Default reviewer stays Codex (gpt-6.2-sol) unless changed;
+# `--reviewer gemini` (or setting reviewer = "gemini") uses [review.gemini].
+[review]
+reviewer = "codex"
+model = "gpt-6.2-sol"
+effort = "medium"
+
+[review.gemini]
+model = "gemini-4-neon"
+effort = "high"
+
+[council]
+members = ["codex:gpt-6.2-astra", "gemini:gemini-4-carbon", "claude:fable"]
+
+# Each provider's model keys are CLI IDs (family IDs for agy). screen_names are the names it shows in settings or
+# the session header. Owner-only models stay out of table picks and escalation steps.
+# Claude's opus and sonnet are its aliases, which Claude Code 2.1.354 runs as Opus 5.6 and Sonnet 5.6 (#1473, seen live);
+# a header's version is set aside unless a pinned ID claims it, as the 5.5 models' do.
+# An unasked launch on an owner-only model warns and logs (#942).
+[agents.claude]
+owner_only_efforts = ["xhigh", "max"]
+
+# One step up, from what an agent runs to what it moves to: the next model at the same effort below opus, then opus's
+# next effort up to high (#191). An agent on anything not listed here has no step up: that goes to the owner.
+[agents.claude.models]
+haiku = { screen_names = ["Haiku"], owner_only = false }
+sonnet = { screen_names = ["Sonnet"], owner_only = false }
+opus = { screen_names = ["Opus"], owner_only = false }
+claude-opus-5-5 = { screen_names = ["Opus 5.5"], owner_only = false }
+claude-sonnet-5-5 = { screen_names = ["Sonnet 5.5"], owner_only = false }
+fable = { screen_names = ["Fable"], owner_only = true }
+
+[agents.claude.escalation]
+"haiku/low" = "sonnet/low"
+"haiku/medium" = "sonnet/medium"
+"haiku/high" = "sonnet/high"
+"sonnet/low" = "opus/low"
+"sonnet/medium" = "opus/medium"
+"sonnet/high" = "opus/high"
+"opus/low" = "opus/medium"
+"opus/medium" = "opus/high"
+
+# Codex, only on the owner's word (decision 2): Sol for everyday work, Astra for hard work ("agreed w/ your suggestion").
+# The catalog lists the allowed IDs. A launch checks the selected model against Codex's own model cache.
+[agents.codex]
+owner_only_efforts = ["xhigh", "max", "ultra"]
+
+[agents.codex.models]
+"gpt-5.6-sol" = { screen_names = ["GPT-5.6-Sol"], owner_only = false }
+"gpt-6-sol" = { screen_names = ["GPT-6-Sol"], owner_only = false }
+"gpt-6-astra" = { screen_names = ["GPT-6-Astra"], owner_only = false }
+"gpt-6.1-sol" = { screen_names = ["GPT-6.1-Sol"], owner_only = false }
+"gpt-6.2-sol" = { screen_names = ["GPT-6.2-Sol"], owner_only = false }
+"gpt-6.2-astra" = { screen_names = ["GPT-6.2-Astra"], owner_only = false }
+"gpt-6.3-astra" = { screen_names = ["GPT-6.3-Astra"], owner_only = false }
+
+[agents.codex.escalation]
+"gpt-6.2-sol/medium" = "gpt-6.2-astra/medium"
+
+# Gemini on the Antigravity CLI (agy), only on the owner's word, as Codex (decisions 1, 2, 5 and
+# 6): Neon for every row, Helium and Carbon only when he names one. agy runs these families and no other model it
+# serves. A model is a family here and an effort apart; agy's own id joins them (gemini-4-neon-medium), and a launch
+# checks the pair against `agy models`.
+[agents.gemini]
+owner_only_efforts = ["xhigh"]
+
+[agents.gemini.models]
+"gemini-4-neon" = { screen_names = ["Gemini 4 Neon", "Gemini Neon"], owner_only = false }
+"gemini-4-carbon" = { screen_names = ["Gemini 4 Carbon", "Gemini Carbon"], owner_only = true }
+"gemini-helium" = { screen_names = ["Gemini Helium"], owner_only = true }
+
+# The same family at the next effort.
+[agents.gemini.escalation]
+"gemini-4-neon/low" = "gemini-4-neon/medium"
+"gemini-4-neon/medium" = "gemini-4-neon/high"
+
+# One table per kind of task: what it covers, then a model and effort for each agent kind. The table picks one with
+# --model-by table and --effort-by table.
+[tasks.default]
+covers = "anything no other row covers"
+claude = { model = "opus", effort = "medium" }
+codex = { model = "gpt-6.2-sol", effort = "medium" }
+gemini = { model = "gemini-4-neon", effort = "medium" }
+
+[tasks.code-change]
+covers = "every code change, small or risky: the release controller, concurrency or crash safety, security guards, anything touching production, firewall or SQL tooling, cutovers included"
+claude = { model = "opus", effort = "medium" }
+codex = { model = "gpt-6.2-sol", effort = "medium" }
+gemini = { model = "gemini-4-neon", effort = "medium" }
+
+[tasks.design]
+covers = "design, plan or architecture"
+claude = { model = "opus", effort = "medium" }
+codex = { model = "gpt-6.2-sol", effort = "medium" }
+gemini = { model = "gemini-4-neon", effort = "medium" }
+
+[tasks.investigation]
+covers = "open-ended investigation or a production incident"
+claude = { model = "opus", effort = "medium" }
+codex = { model = "gpt-6.2-sol", effort = "medium" }
+gemini = { model = "gemini-4-neon", effort = "medium" }
+
+[tasks.data-analysis]
+covers = "data analysis"
+claude = { model = "opus", effort = "high" }
+codex = { model = "gpt-6.2-astra", effort = "medium" }
+gemini = { model = "gemini-4-neon", effort = "high" }
+
+[tasks.docs-only]
+covers = "document-only changes, running simple commands with no code change"
+claude = { model = "sonnet", effort = "medium" }
+codex = { model = "gpt-6.2-sol", effort = "medium" }
+gemini = { model = "gemini-4-neon", effort = "medium" }

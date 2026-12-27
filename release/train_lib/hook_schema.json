@@ -1,0 +1,645 @@
+{
+  "title": "Maestro release hook contract",
+  "description": "docs/hook-contract.md says what each command and field is for. requests are what Maestro sends after the envelope (contract_version, command, project, dry_run); replies are what the hook prints. Every reply carries contract_version.",
+  "contract_version": 1,
+  "$defs": {
+    "repo": {"type": "string", "pattern": "^[A-Za-z0-9]+$"},
+    "sha": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
+    "time": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+    "text": {"type": "string", "maxLength": 20000},
+    "line": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "maybe_line": {"type": ["string", "null"], "maxLength": 2000},
+    "url": {"type": ["string", "null"], "maxLength": 2000},
+    "run_id": {"type": "integer", "minimum": 1},
+    "argv": {"type": "array", "minItems": 1, "maxItems": 512, "items": {"type": "string", "maxLength": 8000}},
+    "argv_list": {"type": "array", "maxItems": 512, "items": {"$ref": "#/$defs/argv"}},
+    "env": {"type": "object", "propertyNames": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+            "additionalProperties": {"type": "string", "maxLength": 8000}},
+    "cwd": {"type": "string", "pattern": "^/", "maxLength": 4000},
+    "timeout": {"type": "number", "exclusiveMinimum": 0, "maximum": 86400},
+    "step": {
+      "type": "object",
+      "required": ["argv"],
+      "additionalProperties": false,
+      "properties": {
+        "argv": {"$ref": "#/$defs/argv"},
+        "cwd": {"$ref": "#/$defs/cwd"},
+        "env": {"$ref": "#/$defs/env"},
+        "timeout": {"$ref": "#/$defs/timeout"},
+        "label": {"$ref": "#/$defs/line"},
+        "name": {"$ref": "#/$defs/line"}
+      }
+    },
+    "labelled_step": {
+      "type": "object",
+      "required": ["argv", "label", "timeout"],
+      "additionalProperties": false,
+      "properties": {
+        "argv": {"$ref": "#/$defs/argv"},
+        "cwd": {"$ref": "#/$defs/cwd"},
+        "env": {"$ref": "#/$defs/env"},
+        "timeout": {"$ref": "#/$defs/timeout"},
+        "label": {"$ref": "#/$defs/line"}
+      }
+    },
+    "check_step": {
+      "type": "object",
+      "required": ["argv", "label", "timeout", "repo"],
+      "additionalProperties": false,
+      "properties": {
+        "argv": {"$ref": "#/$defs/argv"},
+        "cwd": {"$ref": "#/$defs/cwd"},
+        "env": {"$ref": "#/$defs/env"},
+        "timeout": {"$ref": "#/$defs/timeout"},
+        "label": {"$ref": "#/$defs/line"},
+        "repo": {"$ref": "#/$defs/repo"}
+      }
+    },
+    "step_result": {
+      "type": "object",
+      "required": ["code", "stdout", "stderr"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {"type": ["integer", "null"]},
+        "stdout": {"type": "string"},
+        "stderr": {"type": "string"}
+      }
+    },
+    "deploy_minutes": {"type": "object", "propertyNames": {"$ref": "#/$defs/repo"},
+                       "additionalProperties": {"type": ["number", "null"]}},
+    "run_info": {
+      "type": ["object", "null"],
+      "required": ["status", "conclusion", "updated_at", "run_attempt"],
+      "additionalProperties": false,
+      "properties": {
+        "status": {"type": ["string", "null"]},
+        "conclusion": {"type": ["string", "null"]},
+        "updated_at": {"type": ["string", "null"]},
+        "run_attempt": {"type": ["integer", "null"]}
+      }
+    },
+    "production": {
+      "type": ["object", "null"],
+      "required": ["prod_sha", "deploying", "deploying_sha", "holds"],
+      "additionalProperties": false,
+      "properties": {
+        "prod_sha": {"type": ["string", "null"]},
+        "deploying": {"type": "boolean"},
+        "deploying_sha": {"type": ["string", "null"]},
+        "holds": {"type": ["boolean", "null"]}
+      }
+    },
+    "record": {
+      "type": ["object", "null"],
+      "required": ["id", "state", "created"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": ["integer", "null"]},
+        "state": {"type": "string"},
+        "created": {"type": ["string", "null"]}
+      }
+    },
+    "judge_run": {
+      "type": ["object", "null"],
+      "required": ["id", "retryable"],
+      "additionalProperties": false,
+      "properties": {"id": {"$ref": "#/$defs/run_id"}, "retryable": {"type": "boolean"}}
+    },
+    "flake": {
+      "type": "object",
+      "required": ["name", "symptom", "pattern"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/line"},
+        "symptom": {"$ref": "#/$defs/line"},
+        "pattern": {"$ref": "#/$defs/line"},
+        "test": {"$ref": "#/$defs/line"},
+        "also": {"$ref": "#/$defs/line"},
+        "min_count": {"type": "integer", "minimum": 1},
+        "repo": {"$ref": "#/$defs/repo"},
+        "search": {"$ref": "#/$defs/line"}
+      }
+    },
+    "hold_verdict": {
+      "type": "object",
+      "required": ["kind", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "hold"},
+        "reason": {"$ref": "#/$defs/line"},
+        "wait_until": {"oneOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]},
+        "window": {"$ref": "#/$defs/maybe_line"},
+        "run_url": {"$ref": "#/$defs/url"}
+      }
+    },
+    "stop_verdict": {
+      "type": "object",
+      "required": ["kind", "reason"],
+      "additionalProperties": false,
+      "properties": {"kind": {"const": "stop"}, "reason": {"$ref": "#/$defs/line"}, "run_url": {"$ref": "#/$defs/url"}}
+    },
+    "lost_verdict": {
+      "type": "object",
+      "required": ["kind", "run_id"],
+      "additionalProperties": false,
+      "properties": {"kind": {"const": "lost"}, "run_id": {"$ref": "#/$defs/run_id"}, "run_url": {"$ref": "#/$defs/url"}}
+    },
+    "failed_verdict": {
+      "type": "object",
+      "required": ["kind", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "failed"},
+        "reason": {"$ref": "#/$defs/line"},
+        "run_url": {"$ref": "#/$defs/url"},
+        "run": {"$ref": "#/$defs/judge_run"}
+      }
+    }
+  },
+  "commands": {
+    "config": {
+      "timeout": 30,
+      "request": {"type": "object", "additionalProperties": false, "properties": {}},
+      "reply": {
+        "type": "object",
+        "required": ["contract_version", "github_owner", "github_author", "repos", "deploy_order", "script_name",
+                     "texts", "known_flakes", "refusal_prefixes", "run_hold_pattern", "deploy_workflow",
+                     "push_workflows", "watched_dispatch_workflows", "rerun_workflows", "coordinator_repo",
+                     "coordinator_test_dir", "summary_line", "override_repos", "resumable_repos", "pin_key",
+                     "retryable_pin_problems", "repo_roots"],
+        "additionalProperties": false,
+        "properties": {
+          "contract_version": {"const": 1},
+          "github_owner": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*$", "maxLength": 100},
+          "github_author": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*$", "maxLength": 100},
+          "repos": {
+            "type": "object",
+            "propertyNames": {"$ref": "#/$defs/repo"},
+            "additionalProperties": {
+              "type": "object",
+              "required": ["github", "deploys"],
+              "additionalProperties": false,
+              "properties": {
+                "github": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$", "maxLength": 100},
+                "deploys": {"type": "boolean"}
+              }
+            }
+          },
+          "deploy_order": {"type": "array", "items": {"$ref": "#/$defs/repo"}},
+          "script_name": {"$ref": "#/$defs/line"},
+          "texts": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 2000}},
+          "known_flakes": {"type": "array", "maxItems": 500, "items": {"$ref": "#/$defs/flake"}},
+          "refusal_prefixes": {"type": "array", "items": {"$ref": "#/$defs/line"}},
+          "run_hold_pattern": {"$ref": "#/$defs/maybe_line"},
+          "deploy_workflow": {"$ref": "#/$defs/maybe_line"},
+          "push_workflows": {"type": "object", "propertyNames": {"$ref": "#/$defs/repo"},
+                             "additionalProperties": {"$ref": "#/$defs/line"}},
+          "watched_dispatch_workflows": {"type": "array", "items": {"$ref": "#/$defs/line"}},
+          "rerun_workflows": {"type": "object", "propertyNames": {"$ref": "#/$defs/repo"},
+                              "additionalProperties": {"$ref": "#/$defs/line"}},
+          "coordinator_repo": {"oneOf": [{"$ref": "#/$defs/repo"}, {"type": "null"}]},
+          "coordinator_test_dir": {"$ref": "#/$defs/maybe_line"},
+          "summary_line": {"$ref": "#/$defs/maybe_line"},
+          "override_repos": {"type": "array", "items": {"$ref": "#/$defs/repo"}},
+          "resumable_repos": {"type": "array", "items": {"$ref": "#/$defs/repo"}},
+          "pin_key": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "maxLength": 40},
+          "retryable_pin_problems": {"type": "array", "items": {"$ref": "#/$defs/line"}},
+          "repo_roots": {"type": "object", "propertyNames": {"$ref": "#/$defs/repo"},
+                         "additionalProperties": {"$ref": "#/$defs/cwd"}},
+          "supports_release_run_id": {"type": "boolean"},
+          "running_code": {"type": "boolean"},
+          "ui_release_repos": {"type": "array", "items": {"$ref": "#/$defs/repo"}}
+        }
+      }
+    },
+    "prepare": {
+      "timeout": 180,
+      "request": {
+        "type": "object",
+        "required": ["step", "requested", "results"],
+        "additionalProperties": false,
+        "properties": {
+          "step": {"enum": ["merge", "pin", "deploy"]},
+          "requested": {"type": "boolean"},
+          "results": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/step_result"}}
+        }
+      },
+      "reply": {
+        "type": "object",
+        "required": ["contract_version", "next"],
+        "additionalProperties": false,
+        "properties": {
+          "contract_version": {"const": 1},
+          "next": {
+            "oneOf": [
+              {"type": "object", "required": ["kind", "step"], "additionalProperties": false,
+               "properties": {"kind": {"const": "run"}, "step": {"$ref": "#/$defs/step"}}},
+              {"type": "object", "required": ["kind", "held", "commands", "checkout"], "additionalProperties": false,
+               "properties": {"kind": {"const": "done"}, "held": {"$ref": "#/$defs/maybe_line"},
+                              "commands": {"$ref": "#/$defs/argv_list"},
+                              "checkout": {"type": ["object", "null"]}}}
+            ]
+          }
+        }
+      }
+    },
+    "merge": {
+      "timeout": 30,
+      "request": {
+        "type": "object",
+        "required": ["item", "head", "worktree", "preview"],
+        "additionalProperties": false,
+        "properties": {
+          "item": {"type": "string", "pattern": "^[A-Za-z0-9]+#[0-9]+$"},
+          "head": {"oneOf": [{"$ref": "#/$defs/sha"}, {"type": "null"}]},
+          "worktree": {"type": ["string", "null"]},
+          "preview": {"type": "boolean"}
+        }
+      },
+      "reply": {
+        "type": "object",
+        "required": ["contract_version", "step"],
+        "additionalProperties": false,
+        "properties": {"contract_version": {"const": 1}, "step": {"$ref": "#/$defs/step"}}
+      }
+    },
+    "pin": {
+      "timeout": 60,
+      "request": {
+        "type": "object",
+        "required": ["wave", "rows", "preview"],
+        "additionalProperties": false,
+        "properties": {
+          "wave": {"type": "integer", "minimum": 0},
+          "rows": {"type": "array", "items": {
+            "type": "object", "required": ["repo", "sha"], "additionalProperties": false,
+            "properties": {"repo": {"$ref": "#/$defs/repo"},
+                           "sha": {"oneOf": [{"$ref": "#/$defs/sha"}, {"type": "null"}]}}}},
+          "preview": {"type": "boolean"},
+          "checked": {"type": "array", "items": {"$ref": "#/$defs/repo"}}
+        }
+      },
+      "reply": {
+        "type": "object",
+        "required": ["contract_version", "fields", "plan"],
+        "additionalProperties": false,
+        "properties": {
+          "contract_version": {"const": 1},
+          "fields": {"type": "object", "propertyNames": {"$ref": "#/$defs/repo"},
+                     "additionalProperties": {"type": "object"}},
+          "plan": {
+            "oneOf": [
+              {"type": "null"},
+              {"type": "object", "required": ["commands"], "additionalProperties": false,
+               "properties": {"commands": {"$ref": "#/$defs/argv_list"}}},
+              {"type": "object", "required": ["resource", "open", "steps", "cleanup", "left_open", "commands"],
+               "additionalProperties": false,
+               "properties": {
+                 "resource": {"type": "string", "pattern": "^[A-Za-z0-9._:@/-]+$", "maxLength": 200},
+                 "open": {"$ref": "#/$defs/labelled_step"},
+                 "steps": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/check_step"}},
+                 "cleanup": {"$ref": "#/$defs/labelled_step"},
+                 "left_open": {"type": "string", "pattern": "\\{why\\}", "maxLength": 2000},
+                 "commands": {"$ref": "#/$defs/argv_list"}
+               }}
+            ]
+          }
+        }
+      }
+    },
+    "pin-result": {
+      "timeout": 60,
+      "request": {
+        "type": "object",
+        "required": ["wave", "rows", "outcomes", "now", "deploy_minutes"],
+        "additionalProperties": false,
+        "properties": {
+          "wave": {"type": "integer", "minimum": 0},
+          "rows": {"type": "array", "items": {"type": "object", "required": ["repo", "sha"]}},
+          "outcomes": {
+            "type": "object",
+            "propertyNames": {"$ref": "#/$defs/repo"},
+            "additionalProperties": {
+              "oneOf": [
+                {"type": "object", "required": ["dry_run"], "additionalProperties": false,
+                 "properties": {"dry_run": {"const": true}}},
+                {"type": "object", "required": ["opened", "why"], "additionalProperties": false,
+                 "properties": {"opened": {"const": false}, "why": {"type": "string"}}},
+                {"$ref": "#/$defs/step_result"}
+              ]
+            }
+          },
+          "now": {"$ref": "#/$defs/time"},
+          "deploy_minutes": {"$ref": "#/$defs/deploy_minutes"}
+        }
+      },
+      "reply": {
+        "type": "object",
+        "required": ["contract_version", "rows", "problems", "lines", "warning"],
+        "additionalProperties": false,
+        "properties": {
+          "contract_version": {"const": 1},
+          "rows": {"type": "object", "propertyNames": {"$ref": "#/$defs/repo"},
+                   "additionalProperties": {"type": "object"}},
+          "problems": {"type": "array", "items": {"$ref": "#/$defs/line"}},
+          "lines": {"type": "object", "propertyNames": {"$ref": "#/$defs/repo"},
+                    "additionalProperties": {"type": "array", "items": {"type": "string", "maxLength": 2000}}},
+          "warning": {"$ref": "#/$defs/maybe_line"}
+        }
+      }
+    },
+    "pin-cleanup": {
+      "timeout": 30,
+      "request": {
+        "type": "object",
+        "required": ["resource"],
+        "additionalProperties": false,
+        "properties": {"resource": {"type": "string", "minLength": 1, "maxLength": 200}}
+      },
+      "reply": {
+        "type": "object",
+        "required": ["contract_version", "step"],
+        "additionalProperties": false,
+        "properties": {"contract_version": {"const": 1}, "step": {"$ref": "#/$defs/labelled_step"}}
+      }
+    },
+    "holds": {
+      "timeout": 90,
+      "request": {
+        "type": "object",
+        "required": ["repos", "now", "deploy_minutes", "override", "requested", "simulate"],
+        "additionalProperties": false,
+        "properties": {
+          "repos": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/repo"}},
+          "now": {"$ref": "#/$defs/time"},
+          "deploy_minutes": {"$ref": "#/$defs/deploy_minutes"},
+          "override": {"type": ["object", "null"], "required": ["reason"], "additionalProperties": false,
+                       "properties": {"reason": {"type": "string"}}},
+          "requested": {"type": "boolean"},
+          "simulate": {"type": "boolean"}
+        }
+      },
+      "reply": {
+        "type": "object",
+        "required": ["contract_version", "holds"],
+        "additionalProperties": false,
+        "properties": {
+          "contract_version": {"const": 1},
+          "holds": {
+            "type": "object",
+            "propertyNames": {"$ref": "#/$defs/repo"},
+            "additionalProperties": {
+              "type": ["object", "null"],
+              "required": ["window", "during", "reason", "label", "note"],
+              "additionalProperties": false,
+              "properties": {
+                "window": {"type": ["object", "null"], "required": ["until", "labels", "start"],
+                           "additionalProperties": false,
+                           "properties": {"until": {"$ref": "#/$defs/time"}, "start": {"$ref": "#/$defs/time"},
+                                          "labels": {"type": "array", "minItems": 1,
+                                                     "items": {"$ref": "#/$defs/line"}}}},
+                "during": {"$ref": "#/$defs/maybe_line"},
+                "reason": {"$ref": "#/$defs/maybe_line"},
+                "label": {"$ref": "#/$defs/maybe_line"},
+                "note": {"$ref": "#/$defs/maybe_line"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "deploy": {
+      "timeout": 30,
+      "request": {
+        "type": "object",
+        "required": ["repo", "sha", "worktrees", "requested", "during", "preview"],
+        "additionalProperties": false,
+        "properties": {
+          "repo": {"$ref": "#/$defs/repo"},
+          "sha": {"$ref": "#/$defs/sha"},
+          "release_run_id": {"$ref": "#/$defs/run_id"},
+          "worktrees": {"type": "array", "items": {"type": "string"}},
+          "requested": {"type": "boolean"},
+          "during": {"type": ["string", "null"]},
+          "preview": {"type": "boolean"}
+        }
+      },
+      "reply": {
+        "type": "object",
+        "required": ["contract_version", "step", "rehearsal", "notice"],
+        "additionalProperties": false,
+        "properties": {
+          "contract_version": {"const": 1},
+          "step": {"$ref": "#/$defs/step"},
+          "rehearsal": {"type": "boolean"},
+          "notice": {"$ref": "#/$defs/maybe_line"}
+        }
+      }
+    },
+    "progress": {
+      "timeout": 30,
+      "request": {
+        "type": "object",
+        "required": ["lines", "log_path"],
+        "additionalProperties": false,
+        "properties": {"lines": {"type": "array", "maxItems": 1000000, "items": {"type": "string"}},
+                       "log_path": {"$ref": "#/$defs/cwd"}}
+      },
+      "reply": {
+        "type": "object",
+        "required": ["contract_version", "found"],
+        "additionalProperties": false,
+        "properties": {
+          "contract_version": {"const": 1},
+          "found": {
+            "type": "object", "additionalProperties": false,
+            "properties": {"release_run": {"$ref": "#/$defs/run_id"}, "deploy_run": {"$ref": "#/$defs/run_id"},
+                           "request": {"type": "string", "pattern": "^[A-Za-z0-9._:-]+$", "maxLength": 200}}}
+        }
+      }
+    },
+    "verdict": {
+      "timeout": 120,
+      "request": {
+        "type": "object",
+        "required": ["repo", "sha", "exit_code", "log", "now"],
+        "additionalProperties": false,
+        "properties": {
+          "repo": {"$ref": "#/$defs/repo"},
+          "sha": {"$ref": "#/$defs/sha"},
+          "exit_code": {"type": ["integer", "null"]},
+          "log": {"type": "string"},
+          "now": {"$ref": "#/$defs/time"}
+        }
+      },
+      "reply": {
+        "type": "object",
+        "required": ["contract_version", "verdict"],
+        "additionalProperties": false,
+        "properties": {
+          "contract_version": {"const": 1},
+          "verdict": {"oneOf": [{"$ref": "#/$defs/hold_verdict"}, {"$ref": "#/$defs/stop_verdict"},
+                                {"$ref": "#/$defs/lost_verdict"}, {"$ref": "#/$defs/failed_verdict"}]}
+        }
+      }
+    },
+    "recover": {
+      "timeout": 120,
+      "request": {
+        "type": "object",
+        "required": ["mode", "repo", "sha", "wait", "now", "run"],
+        "additionalProperties": false,
+        "properties": {
+          "mode": {"enum": ["lost", "unseen"]},
+          "repo": {"$ref": "#/$defs/repo"},
+          "sha": {"$ref": "#/$defs/sha"},
+          "wait": {"type": "boolean"},
+          "now": {"$ref": "#/$defs/time"},
+          "run": {"$ref": "#/$defs/run_info"},
+          "run_id": {"$ref": "#/$defs/run_id"},
+          "production": {"$ref": "#/$defs/production"},
+          "record": {"$ref": "#/$defs/record"},
+          "deploy_id": {"type": "integer", "minimum": 1},
+          "release_run_id": {"$ref": "#/$defs/run_id"},
+          "launched": {"$ref": "#/$defs/time"},
+          "workflow_runs": {"type": ["array", "null"], "items": {
+            "type": "object", "required": ["id", "display_title", "created_at"], "additionalProperties": false,
+            "properties": {"id": {"$ref": "#/$defs/run_id"}, "display_title": {"type": "string"},
+                           "created_at": {"type": "string"}}}},
+          "log": {"type": "string"},
+          "log_updated": {"oneOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]}
+        }
+      },
+      "reply": {
+        "type": "object",
+        "required": ["contract_version", "verdict"],
+        "additionalProperties": false,
+        "properties": {
+          "contract_version": {"const": 1},
+          "verdict": {
+            "oneOf": [
+              {"$ref": "#/$defs/hold_verdict"},
+              {"$ref": "#/$defs/stop_verdict"},
+              {"$ref": "#/$defs/lost_verdict"},
+              {"$ref": "#/$defs/failed_verdict"},
+              {"type": "object", "required": ["kind", "sha", "how"], "additionalProperties": false,
+               "properties": {"kind": {"const": "finished"}, "sha": {"$ref": "#/$defs/sha"},
+                              "how": {"$ref": "#/$defs/line"}}},
+              {"type": "object", "required": ["kind", "reason"], "additionalProperties": false,
+               "properties": {"kind": {"const": "retry"}, "reason": {"$ref": "#/$defs/line"},
+                              "run_url": {"$ref": "#/$defs/url"}}},
+              {"type": "object", "required": ["kind", "why"], "additionalProperties": false,
+               "properties": {"kind": {"const": "ambiguous"}, "why": {"$ref": "#/$defs/line"}}},
+              {"type": "object", "required": ["kind", "why"], "additionalProperties": false,
+               "properties": {"kind": {"const": "redeploy"}, "why": {"$ref": "#/$defs/line"}}},
+              {"type": "object", "required": ["kind", "run_id", "seconds"], "additionalProperties": false,
+               "properties": {"kind": {"const": "wait"}, "run_id": {"$ref": "#/$defs/run_id"},
+                              "seconds": {"type": "integer", "minimum": 1, "maximum": 3600}}}
+            ]
+          }
+        }
+      }
+    },
+    "classify": {
+      "timeout": 60,
+      "request": {
+        "type": "object",
+        "required": ["run_repo", "tests"],
+        "additionalProperties": false,
+        "properties": {
+          "run_repo": {"$ref": "#/$defs/repo"},
+          "tests": {"type": "array", "maxItems": 10000, "items": {
+            "type": "object", "required": ["test", "name", "file", "kind", "rootdir", "job"],
+            "additionalProperties": false,
+            "properties": {"test": {"type": "string"}, "name": {"type": ["string", "null"]},
+                           "file": {"type": ["string", "null"]}, "kind": {"type": ["string", "null"]},
+                           "rootdir": {"type": ["string", "null"]}, "job": {"type": ["string", "null"]}}}}
+        }
+      },
+      "reply": {
+        "type": "object",
+        "required": ["contract_version", "tests"],
+        "additionalProperties": false,
+        "properties": {
+          "contract_version": {"const": 1},
+          "tests": {"type": "array", "items": {
+            "type": "object", "required": ["owner", "prefix"], "additionalProperties": false,
+            "properties": {"owner": {"oneOf": [{"$ref": "#/$defs/repo"}, {"type": "null"}]},
+                           "prefix": {"$ref": "#/$defs/line"}}}}
+        }
+      }
+    },
+    "deploy-times": {
+      "timeout": 600,
+      "request": {
+        "type": "object",
+        "required": ["now", "production", "recorded"],
+        "additionalProperties": false,
+        "properties": {
+          "now": {"$ref": "#/$defs/time"},
+          "production": {"type": "object", "propertyNames": {"$ref": "#/$defs/repo"},
+                         "additionalProperties": {"type": "object"}},
+          "recorded": {"type": "object", "propertyNames": {"$ref": "#/$defs/repo"},
+                       "additionalProperties": {"type": "object"}}
+        }
+      },
+      "reply": {
+        "type": "object",
+        "required": ["contract_version", "deploy_time"],
+        "additionalProperties": false,
+        "properties": {
+          "contract_version": {"const": 1},
+          "deploy_time": {"type": "object", "propertyNames": {"$ref": "#/$defs/repo"},
+                          "additionalProperties": {"type": "object"}}
+        }
+      }
+    },
+    "running-code": {
+      "timeout": 60,
+      "request": {
+        "type": "object",
+        "required": ["repo", "sha", "now"],
+        "additionalProperties": false,
+        "properties": {
+          "repo": {"$ref": "#/$defs/repo"},
+          "sha": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+          "now": {"$ref": "#/$defs/time"}
+        }
+      },
+      "reply": {
+        "type": "object",
+        "required": ["contract_version", "processes"],
+        "additionalProperties": false,
+        "properties": {
+          "contract_version": {"const": 1},
+          "processes": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "required": ["name", "alive", "pid", "running", "ahead", "updates_itself", "update", "halted", "why",
+                           "by_hand"],
+              "additionalProperties": false,
+              "properties": {
+                "name": {"type": "string", "minLength": 1, "maxLength": 200},
+                "alive": {"oneOf": [{"type": "boolean"}, {"type": "null"}]},
+                "pid": {"oneOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]},
+                "running": {"oneOf": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}, {"type": "null"}]},
+                "ahead": {"type": "boolean"},
+                "updates_itself": {"type": "boolean"},
+                "update": {"oneOf": [
+                  {"type": "object", "required": ["asked", "busy", "since"], "additionalProperties": false,
+                   "properties": {"asked": {"$ref": "#/$defs/time"}, "busy": {"$ref": "#/$defs/maybe_line"},
+                                  "since": {"oneOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]}}},
+                  {"type": "null"}]},
+                "halted": {"type": "boolean"},
+                "why": {"$ref": "#/$defs/maybe_line"},
+                "by_hand": {"$ref": "#/$defs/line"}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

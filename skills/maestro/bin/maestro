@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Maestro's command. Its code is maestro_cli.py beside this file, imported so Python caches its bytecode: Python never
+caches a script it runs directly, and compiling those 21,000 lines took a quarter of a second on every run."""
+import os
+import sys
+
+if __name__ == "__main__" and sys.argv[1:2] == ["gemini-hook"]:
+    # agy's hook (bin/gemini_hook.py), before everything else: it runs before every model call, so it never pays for
+    # importing maestro_cli, and it answers {} and exits 0 whatever happens, an old Python's refusal included (an
+    # agy session never sees the floor's message).
+    try:
+        import importlib.machinery
+        import importlib.util
+        _loader = importlib.machinery.SourceFileLoader(
+            "maestro_gemini_hook", os.path.join(os.path.dirname(os.path.realpath(__file__)), "gemini_hook.py"))
+        _hook = importlib.util.module_from_spec(importlib.util.spec_from_loader(_loader.name, _loader))
+        _loader.exec_module(_hook)
+        _hook.main()
+    except BaseException:  # main answers {} itself; this is for a hook file that didn't load
+        try:
+            os.write(1, b"{}\n")
+        except OSError:
+            pass
+    os._exit(0)
+
+if sys.version_info < (3, 11):  # Maestro's floor: tomllib, which reads skills/maestro/agents.toml, came with 3.11
+    sys.exit("Maestro needs Python 3.11 or later, and this is Python %d.%d.%d." % tuple(sys.version_info[:3]))
+
+if __name__ == "__main__" and sys.argv[1:2] == ["codex-pane"]:
+    # A tmux Codex agent's pane (docs/codex-app-server.md, "Launch"): the launcher starts the app-server, waits for its
+    # socket and execs the TUI, so it never pays for importing maestro_cli. It returns only on a failure, with its code.
+    import importlib.machinery
+    import importlib.util
+    _loader = importlib.machinery.SourceFileLoader(
+        "maestro_codex_launcher", os.path.join(os.path.dirname(os.path.realpath(__file__)), "agents", "codex_launcher.py"))
+    _launcher = importlib.util.module_from_spec(importlib.util.spec_from_loader(_loader.name, _loader))
+    _loader.exec_module(_launcher)
+    sys.exit(_launcher.run_launcher(sys.argv, os.environ))
+
+_bin = os.path.dirname(os.path.realpath(__file__))
+_release = os.path.normpath(os.path.join(_bin, "..", "..", "..", "release"))
+for _dir in (_release, _bin):
+    if _dir in sys.path:
+        sys.path.remove(_dir)
+    sys.path.insert(0, _dir)
+import maestro_cli  # noqa: E402
+
+if __name__ == "__main__":  # loaded as a module (an old reader of bin/maestro), it runs nothing
+    sys.exit(maestro_cli.main())

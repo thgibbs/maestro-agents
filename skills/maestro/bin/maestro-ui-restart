@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""maestro-ui-restart PROJECT [--install] [--dry-run] [-- MAESTRO-UI-ARGS...]: restart PROJECT's page server
+(maestro-ui), such as web, with the arguments its ui.json records, and start it beside this script
+(bin/maestro-ui). --install runs it as a launchd or systemd service instead, which starts it again whenever it exits.
+See ../ui/docs/operations.md ("Restarting a page server")."""
+
+import os
+import sys
+
+if sys.version_info < (3, 11):  # Maestro's floor: tomllib, which reads skills/maestro/agents.toml, came with 3.11
+    sys.exit("Maestro needs Python 3.11 or later, and this is Python %d.%d.%d." % tuple(sys.version_info[:3]))
+
+_bin = os.path.dirname(os.path.realpath(__file__))
+_release = os.path.normpath(os.path.join(_bin, "..", "..", "..", "release"))
+for _dir in (_release, os.path.join(os.path.dirname(_bin), "ui")):
+    if _dir in sys.path:
+        sys.path.remove(_dir)
+    sys.path.insert(0, _dir)
+
+import restart  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(restart.main(program=os.path.join(os.path.dirname(os.path.abspath(__file__)), "maestro-ui")))

@@ -1,0 +1,5 @@
+interface:
+  display_name: "Completion summary"
+  short_description: "A short summary of finished work in eight sections"
+policy:
+  allow_implicit_invocation: true

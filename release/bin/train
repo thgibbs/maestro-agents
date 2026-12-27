@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""train: the release train's ledger of PR state, written by worker sessions through
+the release controller, whose SQLite store is the one record.
+
+  train note --item ITEM --state STATE [--session S] [--worktree PATH]
+             [--after ITEM ...] [--eta TEXT] [--by worker|captain|owner] [--head SHA]
+             [--if-record MARK] [NOTE]
+  train board [--all] [--json]
+  train board --html [--facts FILE]
+  train help [TOPIC]
+  train events
+  train facts [--json]
+  train propose [--file PROPOSAL.json] [--note TEXT]
+  train seen --file FACTS.json
+  train deploy-time --file FACTS.json
+  train merge --file FACTS.json --wave N [-n]
+  train pin --wave N [-n]
+  train override --wave N --pin ID --reason TEXT --by owner [-n]
+  train deploy-now --wave N --pin ID --by owner [-n]
+  train deploy --wave N [-n]
+  train abandon --wave N --reason TEXT [--by owner|maestro] [-n]
+  train confirm-deploy RUN [--by owner|maestro]
+  train refresh [--by owner|maestro]
+  train serve --url
+  train why REPO RUN [--attempt N]
+  train why-saved [REPO [RUN]] [--attempt N]
+  train release-check (REPO [--argv COMMAND] | --file ANSWER.json [--never-deploys])
+  train import --from LEDGER --db DB [-n]
+  train controller [--db DB] [--socket PATH] [--port N] [--owner LOGIN] [--host NAME ...]
+  train controller update
+  train controller ping [--socket PATH] [--wait SECONDS]
+
+The record is the controller's store; the state folder (train project show) holds its
+switch and socket, unless TRAIN_STATE moves it. With no controller, commands refuse (exit 3).
+See README.md for the event format and the fold rules.
+"""
+
+
+import os
+import sys
+
+if sys.version_info < (3, 11):  # as Maestro's own commands say it: Apple's python3 is 3.9
+    sys.exit("train needs Python 3.11 or later, and this is Python %d.%d.%d." % tuple(sys.version_info[:3]))
+
+# The library lives in train_lib/ beside bin/. Found from this file's real path, so the
+# installed symlink (~/.local/bin/train -> .../bin/train) still finds it.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+
+# Every public name the library defines stays reachable as an attribute of this module, as
+# it was when bin/train was one file: the tests and train_hook_pr_create.py load it that way.
+from train_lib.project import ProjectError, init_main  # noqa: E402
+
+if sys.argv[1:3] == ["project", "init"]:
+    # How a project comes to exist, so it runs before any project loads.
+    sys.exit(init_main(sys.argv[3:]))
+
+if sys.argv[1:3] == ["project", "issue-repos"]:
+    # Every project's repos, from the project files alone: it loads no project and asks no hook.
+    from train_lib.project import issue_repos_main  # noqa: E402
+    sys.exit(issue_repos_main(sys.argv[3:]))
+
+if sys.argv[1:3] == ["controller", "install-agent"] and "--all" in sys.argv[3:]:
+    # Every project's service: it reads the project files itself and loads none.
+    from train_lib.install_all import main as _install_all
+    sys.exit(_install_all(sys.argv[3:]))
+
+if sys.argv[1:2] == ["release-check"]:
+    # A saved answer needs no project. A repo's own does, and loads it then.
+    from train_lib.release import check_main as _check_main
+    sys.exit(_check_main(sys.argv[2:]))
+
+if sys.argv[1:2] == ["help"]:
+    # Plain-word release-train guides: needs no project or controller.
+    from train_lib.help_topics import main as _help_main
+    sys.exit(_help_main(sys.argv[2:]))
+
+try:
+    from train_lib import common as _common  # noqa: E402,F401  (loads the project and asks its hook for its config)
+except ProjectError as _error:
+    print(f"train: {_error}", file=sys.stderr)
+    sys.exit(2)
+
+from train_lib.common import *  # noqa: E402,F401,F403
+from train_lib.ledger import *  # noqa: E402,F401,F403
+from train_lib.waves import *  # noqa: E402,F401,F403
+from train_lib.board import *  # noqa: E402,F401,F403
+from train_lib.github import *  # noqa: E402,F401,F403
+from train_lib.trainstate import *  # noqa: E402,F401,F403
+from train_lib.logs import *  # noqa: E402,F401,F403
+from train_lib.classify import *  # noqa: E402,F401,F403
+from train_lib.failures import *  # noqa: E402,F401,F403
+from train_lib.deploy_time import *  # noqa: E402,F401,F403
+from train_lib.facts import *  # noqa: E402,F401,F403
+from train_lib.captain import *  # noqa: E402,F401,F403
+from train_lib.act import *  # noqa: E402,F401,F403
+from train_lib.merge import *  # noqa: E402,F401,F403
+from train_lib.pin import *  # noqa: E402,F401,F403
+from train_lib.deploy import *  # noqa: E402,F401,F403
+from train_lib.why import *  # noqa: E402,F401,F403
+from train_lib.evidence import *  # noqa: E402,F401,F403
+from train_lib.serve import *  # noqa: E402,F401,F403
+from train_lib.store import *  # noqa: E402,F401,F403
+from train_lib.importer import *  # noqa: E402,F401,F403
+from train_lib.client import *  # noqa: E402,F401,F403
+from train_lib.controller import *  # noqa: E402,F401,F403
+from train_lib.cli import *  # noqa: E402,F401,F403
+from train_lib.cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())

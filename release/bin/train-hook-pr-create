@@ -1,0 +1,19 @@
+#!/bin/sh
+# PostToolUse hook (matcher Bash; run_command for agy): backstop pr-open note after `gh pr create`, and the new head of
+# a worker's `git push` (#371).
+# Runs on every Bash call, so the no-match path stays cheap: a `case` with no
+# fork for payloads without "create" or "push", then one grep that tolerates any
+# whitespace (raw, or JSON-escaped as \n, \t, \\) between the words, including gh -R repo pr create.
+# Never blocks the tool call: always exits 0. Its stdout is empty, or the body's
+# PostToolUse JSON telling the worker that their new PR wasn't noted (#292).
+payload=$(cat)
+case "$payload" in
+  *create*|*push*) ;;
+  *) exit 0 ;;
+esac
+printf '%s' "$payload" |
+  grep -Eq 'gh.*pr([[:space:]]|\\[nt\\])+create|git.*push' || exit 0
+
+dir=$(dirname "$0")
+printf '%s' "$payload" | python3 "$dir/train_hook_pr_create.py" 2>/dev/null
+exit 0

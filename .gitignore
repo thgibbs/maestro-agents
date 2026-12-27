@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.DS_Store
+skills/maestro/ui/web/node_modules
+/skills/maestro/ui/static/app.js
+/.worktrees/
