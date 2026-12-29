@@ -63,6 +63,17 @@ export function writeStateLabel(
   return w.state === "unknown" ? "outcome unknown" : w.state;
 }
 
+/** "running for 4m", or "ran for 4m" once it ended; null before it started, or when its outcome is unknown. */
+export function writeRan(
+  w: { readonly state: string; readonly startedAt: string | null; readonly endedAt: string | null },
+  nowMs: number = Date.now(),
+): string | null {
+  const running = w.state === "running";
+  if (!running && w.state !== "succeeded" && w.state !== "failed") return null;
+  const seconds = ((running ? nowMs : Date.parse(w.endedAt ?? "")) - Date.parse(w.startedAt ?? "")) / 1000;
+  return Number.isNaN(seconds) ? null : (running ? "running for " : "ran for ") + span(seconds);
+}
+
 export function utcClock(nowMs: number = Date.now()): string {
   return new Date(nowMs).toISOString().slice(11, 16) + " UTC";
 }

@@ -7,11 +7,15 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import sys
 import threading
 import time
+import urllib.parse
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
+from . import maestro_state
 from .common import (
     HOOK, PROJECT, facts_error_path, facts_snapshot_path, parse_ts, pin_sidecar_path, read_json_object,
     serve_info_path,
@@ -20,6 +24,7 @@ from .ledger import (
     APPROVABLE_STATES, FULL_SHA, absorb_hold, fold, hold_text, is_pr_item,
     read_ledger_ids, read_train_events,
 )
+from .project import ProjectError, read_project_file
 from .trainstate import (
     active_train, current_hold, deploy_phase, pin_deploy_now, pin_id, pin_override, wave_state, wave_states,
 )
@@ -36,6 +41,7 @@ LOOPBACK_NAMES = ("127.0.0.1", "localhost", "::1")
 SERVE_HOST_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?")
 REFRESH_MIN_SECONDS = 60
 PAGE_BODY_CLIP = 20000
+REVIEWS_WAIT_SECONDS = 2  # for a lock on Maestro's store: its readers don't wait on its writers (WAL)
 
 
 def snapshot_failure(snapshot):
@@ -55,6 +61,45 @@ def read_pin_sidecar(pin):
     if sidecar and sidecar.get("pin_id") == pin and isinstance(sidecar.get("prompt"), str):
         return sidecar
     return None
+
+
+def read_reviews():
+    """{PR: the states of its Maestro reviews, oldest first}, or, as text, why they can't be read (#1644). One decided
+    ready whose worker hasn't reported the tested commit is "waiting", not finished. They're in Maestro's own store, maestro.db beside its queue, found as bin/maestro finds it. Read only."""
+    try:
+        queue = os.environ.get("MAESTRO_QUEUE")
+        if queue:
+            folder = os.path.dirname(os.path.abspath(queue))
+        else:
+            where = os.path.dirname(PROJECT.path)
+            folder = maestro_state.folder(os.path.basename(where), read_project_file(PROJECT.path),
+                                          os.path.dirname(where), os.path.expanduser("~"))
+        path = os.path.join(folder, maestro_state.STORE_FILE)
+        with closing(sqlite3.connect(f"file:{urllib.parse.quote(path)}?mode=ro", uri=True, timeout=REVIEWS_WAIT_SECONDS)) as conn:
+            rows = conn.execute("SELECT repo, pr, state, finish FROM reviews WHERE pr IS NOT NULL ORDER BY id").fetchall()
+    except (ProjectError, maestro_state.StateFolderUnknown, sqlite3.Error) as error:
+        return f"review records can't be read: {error}"
+    reviews = {}
+    for repo, number, state, finish in rows:
+        if state == "finished" and maestro_state.review_waits_for_head(finish):
+            state = "waiting"
+        reviews.setdefault(f"{repo}#{number}", []).append(state)
+    return reviews
+
+
+def review_problem(record, reviews):
+    """Why the item's Maestro review keeps it from being approved, or None: its newest review has finished and no other
+    is open or waiting for a decision. A PR no worker opened (no session) gets no review, so having none holds it only
+    for a worker's. A push after a finished review needs no other."""
+    if isinstance(reviews, str):
+        return reviews
+    states = reviews.get(record["item"], [])
+    if "open" in states or "capped" in states:
+        return "review not finished"
+    if not states:
+        return "review not requested yet" if record.get("session") else None
+    return {"finished": None, "waiting": "review decided, waiting for its worker to report the tested commit"}.get(
+        states[-1], "review stopped before it finished")
 
 
 def read_page_data(fold_snapshot=None):
@@ -86,15 +131,16 @@ def read_page_data(fold_snapshot=None):
             rows[row["item"]] = row
     statuses = {key: row.get("github") for key, row in rows.items()}
     return {"items": items, "aliases": aliases, "trains": trains, "pushes": pushes, "snapshot": snapshot, "rows": rows,
+            "reviews": read_reviews(),
             "details": (snapshot or {}).get("release_details") or {}, "state": state, "failure_event": failure_event,
             "active": active_train(items, aliases, trains, statuses), "now": datetime.now(timezone.utc)}
 
 
-def approve_offer(record, row, items, approved):
+def approve_offer(record, row, items, approved, reviews):
     """(head to approve, None), or (None, why not): the same test the owner API's state and its
     approve read. approved is the controller's {item: approved head} of current owner approvals:
     "already approved" reads the approvals table, not the folded ready. An approval carries
-    across a push, so an item approved at an older head isn't offered again."""
+    across a push, so an item approved at an older head isn't offered again. reviews is read_reviews()."""
     key, state = record["item"], record.get("state")
     if not is_pr_item(key):
         return None, "no PR yet"
@@ -114,6 +160,9 @@ def approve_offer(record, row, items, approved):
     hold = absorb_hold(items, key)
     if hold:
         return None, hold_text(key, hold)
+    problem = review_problem(record, reviews)
+    if problem:
+        return None, problem
     if key.startswith("maestro#") and not os.path.isfile(os.path.expanduser("~/.cache/maestro-full-runs/" + head)):
         return None, f"full run not finished at {head[:7]}"
     if row.get("is_draft"):

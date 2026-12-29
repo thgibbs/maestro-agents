@@ -1037,6 +1037,9 @@ def build_agents(status, queue, maestro_session_id, now=None, facts=None, attach
             url = name_image_url(profile["image"])
             if url:
                 agent["image_url"] = url
+                motion = name_image_url(profile["image"].removesuffix(".png") + ".gif")
+                if motion:
+                    agent["motion_url"] = motion
         agents.append(agent)
     agents.sort(key=sort_key)
     stray_open = [i for i in all_open if card_of(i) not in listed]

@@ -334,8 +334,9 @@ The current head still needs a passing full run: if it has none, tell the worker
 The watch retries failed readiness attempts and pushes `review_ready_failed` after three failures.
 A push after review needs no further review. A maestro PR whose review is clean stays in draft, with no failure alert,
 until its worker's full run is recorded: that is not a stuck PR. For maestro, Approve waits for `project/pin-tests` to record a full run
-at the new head. Existing approvals carry across pushes. The page's PR card shows a line per review with its status
-and the gate once it's finished. Its findings stay in `maestro review show vN`.
+at the new head. In every project, Approve waits for the worker's PR to have a finished review, and goes away while a new one
+runs (#1644): the PR's row says `review not finished`. Existing approvals carry across pushes. The page's PR card shows a
+line per review with its status and the gate once it's finished. Its findings stay in `maestro review show vN`.
 
 ## Waits (#471, #814)
 
@@ -496,7 +497,8 @@ The emoji field accepts one or two emoji.
 The format is `Name | emoji | image.png | pronouns`. Bare `Name` and `Name | emoji` still work. Use an empty
 field to skip an option in the middle, as in `Name | 🎸 |  | she/her`. Put PNGs (at most 256 KiB each) in the
 [common portrait folder](../docs/operations.md#shared-name-portraits). A filename starts with an ASCII letter or
-digit and only contains those, hyphens, or underscores before `.png`. If a portrait is unavailable, the page
+digit and only contains those, hyphens, or underscores before `.png`. A GIF beside it under the same name plays
+while the agent needs the owner. If a portrait is unavailable, the page
 shows the emoji. Rex labels still use only the name and emoji.
 
 `maestro agents --json` and `maestro status --json` include the validated entries under `names` and report a

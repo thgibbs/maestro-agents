@@ -165,7 +165,7 @@ def state_items(page):
     for key in keys:
         record = page["items"][key]
         row = page["rows"].get(key)
-        head, why = approve_offer(record, row, page["items"], page["approved"])
+        head, why = approve_offer(record, row, page["items"], page["approved"], page["reviews"])
         known = (row or {}).get("head_oid")
         if head is None:
             head = known if isinstance(known, str) and FULL_SHA.fullmatch(known) else record.get("head")

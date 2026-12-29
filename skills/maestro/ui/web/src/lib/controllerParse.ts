@@ -260,6 +260,7 @@ export interface ParsedProductionWrite {
   readonly endAt: string | null;
   readonly waiting: boolean;
   readonly approvedAt: string | null;
+  readonly startedAt: string | null;
   readonly proposedAt: string | null;
   readonly endedAt: string | null;
   readonly ageS: number | null;
@@ -277,6 +278,12 @@ export function writeViewable(w: { readonly state: string; readonly canReject: b
 
 export function writeNeedsDismissal(state: string): boolean {
   return state === "failed" || state === "unknown";
+}
+
+/** The writes the top bar's running icon stands for (#1638): approved and due, running, or an outcome still shown. */
+export function writeIsJob(w: { readonly state: string; readonly waiting: boolean }): boolean {
+  return (w.state === "approved" && !w.waiting) || w.state === "launching" || w.state === "running" ||
+    w.state === "succeeded" || writeNeedsDismissal(w.state);
 }
 
 export interface ParsedLiveCommit {
@@ -812,6 +819,7 @@ export function parseWrites(list: unknown): ParsedProductionWrite[] {
       endAt: nonEmptyText(rec.end_at),
       waiting: rec.waiting === true,
       approvedAt: nonEmptyText(rec.approved_at),
+      startedAt: nonEmptyText(rec.started_at),
       proposedAt: nonEmptyText(rec.proposed_at),
       endedAt: nonEmptyText(rec.ended_at),
       ageS: typeof rec.age_s === "number" && Number.isInteger(rec.age_s) ? rec.age_s : null,

@@ -56,8 +56,8 @@ function stopLine(
 ): { text: string; bad: boolean; title?: string | undefined } | null {
   if (!ctl) return null;
   if ((ts === "held" || ts === "failed") && ctl.holdReason) return { text: ctl.holdReason, bad: true };
-  if (!ctl.canApprove && ctl.reason?.startsWith("full run not finished at ")) {
-    return { text: ctl.reason, bad: false };
+  if (!ctl.canApprove && /^(full run not finished at|review) /.test(ctl.reason ?? "")) {
+    return { text: ctl.reason ?? "", bad: false };
   }
   if (ctl.checkFailed && ts !== "merged" && ts !== "deploying" && ts !== "deployed") {
     const c = ctl.checkFailed;

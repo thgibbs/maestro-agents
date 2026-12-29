@@ -15,6 +15,7 @@ import {
   releaseKey,
   releaseOffered,
   trainWords,
+  writeIsJob,
   writeNeedsDismissal,
   writeViewable,
   type ControllerMessage,
@@ -213,6 +214,8 @@ export interface ControllerSnapshot {
   readonly trainNote: ControllerMessage | null;
   /** The banner under the live line, shown from the top bar's train icon. */
   readonly trainShown: boolean;
+  /** The list of production writes under way, shown from the top bar's running icon (#1638). */
+  readonly jobsShown: boolean;
   readonly request: RequestDraft;
   readonly writeArm: WriteArm | null;
   readonly writeReason: string;
@@ -277,6 +280,8 @@ export interface ControllerStore {
   disarmTrain(): void;
   /** Show or hide the train banner; hiding disarms its actions. */
   toggleTrain(): void;
+  /** Show or hide the list of production writes under way. */
+  toggleJobs(): void;
   /** Two-tap deploy for stranded merged work pinned to the SHAs shown on the page. */
   strandedTap(): void;
   /** Two-tap update for a local live checkout behind origin/main, pinned to the shown SHA. */
@@ -373,6 +378,7 @@ export function createControllerStore(config: ControllerStoreConfig): Controller
   let trainSending: TrainWriteKind | null = null;
   let trainNote: ControllerMessage | null = null;
   let trainShown = false;
+  let jobsShown = false;
   let trainReadable = false; // whether the last emit could read the controller
   let trainNoteUnread = false; // a write's answer no good read has followed yet
 
@@ -457,6 +463,7 @@ export function createControllerStore(config: ControllerStoreConfig): Controller
       trainSending,
       trainNote,
       trainShown,
+      jobsShown,
       request: Object.freeze({
         open: reqOpen,
         mount: reqMount,
@@ -488,6 +495,7 @@ export function createControllerStore(config: ControllerStoreConfig): Controller
     if (trainShown && trainSending === null && (lostRead || nothingToShow)) {
       trainShown = false;
     }
+    if (!writesRead.some(writeIsJob)) jobsShown = false;
     snapshot = buildSnapshot();
     for (const listener of Array.from(listeners)) {
       listener();
@@ -1571,6 +1579,11 @@ export function createControllerStore(config: ControllerStoreConfig): Controller
     emit();
   }
 
+  function toggleJobs(): void {
+    jobsShown = !jobsShown;
+    emit();
+  }
+
   function strandedTap(): void {
     if (isWriting() || strandedStaleWait !== null) return;
     const s = controller.ok && controller.train === null ? controller.stranded : null;
@@ -1980,6 +1993,7 @@ export function createControllerStore(config: ControllerStoreConfig): Controller
     setTrainReasonFocused,
     disarmTrain,
     toggleTrain,
+    toggleJobs,
     strandedTap,
     liveUpdateTap,
     liveUpdateOverrideTap,

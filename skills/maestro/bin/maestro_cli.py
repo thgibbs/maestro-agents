@@ -43558,6 +43558,7 @@ AGENT_RECORDS_SCHEMA = (
 STORE_SCHEMA = STORE_SCHEMA + AGENT_RECORDS_SCHEMA
 # Maestro-run reviews (#737): one row per review (a PR's, or a worktree's commit), one per attempt at each of its rounds.
 # Rows Maestro writes itself, never words parsed from a turn: a round's number, model, reviewed commit and verdict.
+# The release controller reads reviews' repo, pr, state and finish to offer a PR (#1644, train_lib/serve.py, read_reviews).
 REVIEWS_SCHEMA = (
     "CREATE TABLE IF NOT EXISTS reviews (id INTEGER PRIMARY KEY, repo TEXT NOT NULL, pr INTEGER, worktree TEXT, "
     "git_dir TEXT NOT NULL, label TEXT NOT NULL, mode TEXT NOT NULL, session_id TEXT NOT NULL, nickname TEXT, pid INTEGER, "
@@ -55005,6 +55006,214 @@ def cmd_pushes(args):
     return 0
 
 
+# ---- GitHub issue updates (#1636)
+#
+# With "github_updates": true in project.json, the forwarder reads the owner's notifications for each of the project's
+# repos, one repo at a time, never the account's whole list. A notification only says that an issue changed, so each
+# changed issue's comments, closes and reopens are then read. It only reads: nothing is marked as read or posted. The
+# rows and the place reached are one write, so a restart neither loses nor repeats an update.
+#
+# GitHub answers a repeated If-None-Match with a free 304. If-Modified-Since gets a full, counted 200 on this address.
+
+GITHUB_UPDATES_META = "github_updates"  # {OWNER/REPO: {since, etag, fails, issues: {number: {updated, at, since, ids}}}}
+GITHUB_CALL_SECONDS = 15
+GITHUB_POLL = {}  # {"next": the monotonic time before which GitHub asked not to be read again}
+GITHUB_LAG_SECONDS = 3600  # how far each repo's read reaches back: a notification comes some seconds after its event
+GITHUB_OVERLAP_SECONDS = 60  # and an issue's: its events there are told apart by id
+GITHUB_ISSUE_QUERY = """query($owner: String!, $name: String!, $number: Int!, $since: DateTime!, $after: String) {
+  viewer { login }
+  repository(owner: $owner, name: $name) { issue(number: $number) { title url
+    timelineItems(first: 100, after: $after, since: $since, itemTypes: [ISSUE_COMMENT, CLOSED_EVENT, REOPENED_EVENT]) {
+      pageInfo { hasNextPage endCursor }
+      nodes { __typename
+        ... on IssueComment { id createdAt url body author { login } }
+        ... on ClosedEvent { id createdAt stateReason actor { login } }
+        ... on ReopenedEvent { id createdAt actor { login } } } } } } }"""
+
+
+class GitHubUnread(Exception):
+    """A read of GitHub that failed or was refused, and why."""
+
+
+def github_time(when):
+    return when.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def github_get(gh, *args):
+    """gh api's finished run. It exits 1 on a 304 and on a query's errors, so each caller reads what came back."""
+    try:
+        return subprocess.run([gh, "api", "--hostname", "github.com", *args], capture_output=True, text=True,
+                              errors="replace", stdin=subprocess.DEVNULL, timeout=GITHUB_CALL_SECONDS)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise GitHubUnread(cut(str(error), 200)) from error
+
+
+def github_failed(done):
+    return GitHubUnread(cut(" ".join((done.stderr or "").split()), 200) or f"gh exited {done.returncode}")
+
+
+def github_unread_words(error):
+    return str(error) if isinstance(error, GitHubUnread) else f"GitHub's answer can't be read ({type(error).__name__})"
+
+
+def github_threads(gh, slug, since, etag):
+    """(the repo's notifications updated since then, read ones too, or None when nothing changed; the ETag)."""
+    threads, page, first_etag = [], 1, None
+    while True:
+        done = github_get(gh, "-i", *(["-H", f"If-None-Match: {etag}"] if etag and page == 1 else []),
+                          f"repos/{slug}/notifications?all=true&per_page=50&since={since}" + (f"&page={page}" if page > 1 else ""))
+        head, _, body = done.stdout.replace("\r\n", "\n").partition("\n\n")
+        status = re.match(r"HTTP/\S+ (\d+)", head)
+        headers = {name.lower(): value.strip() for name, _, value in (line.partition(":") for line in head.splitlines()[1:])}
+        if headers.get("x-poll-interval", "").isdigit():
+            GITHUB_POLL["next"] = max(GITHUB_POLL.get("next", 0), time.monotonic() + int(headers["x-poll-interval"]))
+        if status and status[1] == "304":
+            return None, etag
+        if done.returncode or not status or status[1] != "200":
+            raise github_failed(done)
+        rows = json.loads(body)
+        threads += rows
+        first_etag = first_etag or headers.get("etag")
+        if len(rows) < 50:
+            return threads, first_etag
+        page += 1
+
+
+def github_issue_events(gh, slug, number, since):
+    """(the signed-in login, the issue, its comments, closes and reopens made since then), or None for an issue that's
+    gone."""
+    owner, name = slug.split("/", 1)
+    events, after = [], None
+    while True:
+        done = github_get(gh, "graphql", "-f", f"query={GITHUB_ISSUE_QUERY}", "-f", f"owner={owner}", "-f", f"name={name}",
+                          "-F", f"number={number}", "-f", f"since={since}", *(["-f", f"after={after}"] if after else []))
+        try:
+            answer = json.loads(done.stdout)
+        except ValueError:  # empty, or a gateway's page
+            raise github_failed(done) from None
+        errors = answer.get("errors") or []
+        if errors and all(error.get("type") == "NOT_FOUND" and error.get("path") == ["repository", "issue"] for error in errors):
+            return None
+        if done.returncode or errors:
+            raise github_failed(done)
+        issue = answer["data"]["repository"]["issue"]
+        events += [event for event in issue["timelineItems"]["nodes"] if event and event["createdAt"] >= since]
+        if not issue["timelineItems"]["pageInfo"]["hasNextPage"]:
+            return answer["data"]["viewer"]["login"], issue, events
+        after = issue["timelineItems"]["pageInfo"]["endCursor"]
+
+
+def github_issue_row(ref, issue, events):
+    """The inbox line for one issue's new events. Its text is one line, so a comment can't pass for another push. The
+    comments as written are in updates."""
+    updates, said = [], []
+    for event in events:
+        who = (event.get("author") or event.get("actor") or {}).get("login") or "a deleted account"
+        kind = {"IssueComment": "commented", "ClosedEvent": "closed", "ReopenedEvent": "reopened"}[event["__typename"]]
+        updates.append({"who": who, "did": kind, "at": event["createdAt"],
+                        **({"text": event["body"], "url": event["url"]} if kind == "commented" else {})})
+        if kind == "commented":
+            said.append(f'{who} commented: "{" ".join(event["body"].split())}"')
+        else:
+            reason = (event.get("stateReason") or "").lower().replace("_", " ")
+            said.append(f"{who} {kind} it" + (f" as {reason}" if reason else ""))
+    title = " ".join(issue["title"].split())
+    return {"at": iso(now_utc()), "push": "line", "kinds": ["github_issue"], "count": len(events), "subjects": [ref],
+            "text": f'GitHub, not the owner\'s word: {ref} "{title}": ' + "; ".join(said), "url": issue["url"], "updates": updates}
+
+
+def github_repo_updates(gh, key, slug, state, now):
+    """(the repo's new state, the lines to send, why something couldn't be read or None). An issue that can't be read
+    keeps its place, and the repo's, for the next cycle."""
+    state, rows, problem = dict(state, issues=dict(state["issues"])), [], None
+    started = time.monotonic()
+    odd = (ValueError, KeyError, TypeError, AttributeError, IndexError)
+    try:
+        threads, state["etag"] = github_threads(gh, slug, state["since"], state["etag"])
+        for thread in threads or ():
+            if time.monotonic() - started > 2 * GITHUB_CALL_SECONDS:  # past one call that timed out
+                problem = "it ran out of time"  # the rest go next cycle: the watch waits on this read
+                break
+            try:
+                if thread["subject"]["type"] != "Issue":
+                    continue
+                number = thread["subject"]["url"].rsplit("/", 1)[1]
+                known = state["issues"].get(number) or {"updated": None, "at": state["since"], "since": state["since"],
+                                                        "ids": []}
+                if known["updated"] == thread["updated_at"]:
+                    continue
+                found = github_issue_events(gh, slug, number, known["since"])
+                login, issue, events = found or ("", None, [])
+                fresh = [event for event in events if event["id"] not in known["ids"]
+                         and ((event.get("author") or event.get("actor") or {}).get("login") or "").lower() != login.lower()]
+                if fresh:
+                    rows.append(github_issue_row(f"{key}#{number}", issue, fresh))
+            except (GitHubUnread, *odd) as error:
+                problem = github_unread_words(error)
+                continue
+            newest = max([known["at"], *(event["createdAt"] for event in events)])
+            since = max(known["since"], github_time(parse_time(newest) - timedelta(seconds=GITHUB_OVERLAP_SECONDS)))
+            state["issues"][number] = {"updated": thread["updated_at"], "at": newest, "since": since,
+                                       "ids": [event["id"] for event in events if event["createdAt"] >= since]}
+    except (GitHubUnread, *odd) as error:
+        problem = github_unread_words(error)
+    if problem:
+        # Counted up to the one that's told, so a long outage writes nothing more.
+        state.update(etag=None, fails=min(state["fails"] + 1, WATCH_ERROR_CYCLES))
+        return state, rows, problem
+    state["fails"] = 0
+    if (now - parse_time(state["since"])).total_seconds() > 2 * GITHUB_LAG_SECONDS:
+        # Once an hour: a new address has a new ETag, so moving it costs one counted read.
+        state.update(since=github_time(now - timedelta(seconds=GITHUB_LAG_SECONDS)), etag=None)
+        state["issues"] = {number: known for number, known in state["issues"].items() if known["at"] >= state["since"]}
+    return state, rows, None
+
+
+def github_updates_cycle():
+    """The forwarder's read of the project's GitHub issue updates. Off, it calls nothing and forgets its place, so turning
+    it on starts from that moment."""
+    project, problem = read_project_file(project_name())
+    if problem:
+        return  # not known to be off, so its place stays
+    stored = store_read(lambda conn: store_meta(conn).get(GITHUB_UPDATES_META) if conn is not None else None)
+    if project.get("github_updates") is not True:
+        if stored is not None:
+            store_write(lambda conn: conn.execute("DELETE FROM meta WHERE key = ?", (GITHUB_UPDATES_META,)))
+        return
+    if time.monotonic() < GITHUB_POLL.get("next", 0):
+        return
+    repos, _owner, problem = project_repos()
+    problem = problem or inbox_meta()[1]
+    if problem:
+        raise OSError(problem)
+    now, held = now_utc(), json.loads(stored or "{}")
+    slugs = {key: repo_slug(key)[0] for key in repos}
+    states = {key: held.get(slug) or {"since": github_time(now), "etag": None, "fails": 0, "issues": {}}
+              for key, slug in slugs.items()}
+    gh = shutil.which("gh")
+
+    def read(key):
+        if gh is None:
+            return dict(states[key], fails=min(states[key]["fails"] + 1, WATCH_ERROR_CYCLES)), [], "gh is not on PATH"
+        return github_repo_updates(gh, key, slugs[key], states[key], now)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        reads = dict(zip(slugs, pool.map(read, slugs)))
+    rows = [row for _state, found, _problem in reads.values() for row in found]
+    told = [key for key, (state, _rows, _problem) in reads.items()
+            if state["fails"] == WATCH_ERROR_CYCLES > states[key]["fails"]]
+    if told:
+        rows.append({"at": iso(now), "push": "line", "kinds": ["github_unread"], "count": 1, "subjects": told,
+                     "text": f"GitHub issue updates can't be read for {', '.join(told)}: {reads[told[0]][2]}. Still trying"})
+    text = json.dumps({slugs[key]: state for key, (state, _rows, _problem) in reads.items()}, sort_keys=True)
+    if rows or text != stored:
+        def save(conn):
+            for row in rows:
+                append_inbox_row(conn, row)
+            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (GITHUB_UPDATES_META, text))
+        store_write(save)
+
+
 # ---- The nudge
 
 PUSH_PASTE_MAX = MAX_RELAY_CHARS  # one nudge's paste, header included; the rest go in the next batch
@@ -55552,6 +55761,12 @@ def cmd_forward(args):
         time.sleep(args.interval)
     status = {"registration": None, "read_for": None, "mark": None, "retrying_baseline": False}
 
+    def github_updates():
+        try:
+            github_updates_cycle()
+        except Exception as error:  # GitHub costs its own read, never the watch
+            err(f"maestro forward: GitHub issue updates will retry: {type(error).__name__}: {error}")
+
     def before_cycle():
         try:
             initiative_revisit_cycle()
@@ -55567,6 +55782,7 @@ def cmd_forward(args):
         if registration is None:
             forward_beat(FORWARD_NOT_READING + problem, args.interval, **forward_stuck(problem, deliver))
             err(f"maestro forward {clock(now_utc())}: {problem}")
+            github_updates()
             return False
         # A new registration shows at once, for register's wait (#1095). One written before register gave each its id
         # has none: it still reads. During baseline retries, the successful read confirms the switch.
@@ -55574,6 +55790,7 @@ def cmd_forward(args):
             status["read_for"] = registration.get("id")
             forward_beat("reading", args.interval, registration=registration.get("id"), not_reading_since=None,
                          stuck_pushed=None)
+        github_updates()  # after the beat: a slow GitHub never holds up register's wait
         return True
 
     def deliver(line):
@@ -59589,9 +59806,7 @@ def review_ship_report(review):
 def review_ready_waits(review):
     """#1268 (the owner's option a): a ready decision, except one taken as is, leaves the PR in draft on every repo until
     its worker reports a tested pushed head with `review finish vN --head`."""
-    reason, reported, _ = review_ship_report(review)
-    return (reason.startswith("decided ready") and reason not in ("decided ready as is", REVIEW_UNASKED_AS_IS)
-            and not reported)
+    return maestro_state.review_waits_for_head(review["finish"])
 
 
 def review_ship_complete(args, review, runs):

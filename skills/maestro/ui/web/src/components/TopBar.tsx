@@ -7,6 +7,7 @@ import { isControllerLoading } from "./ApprovalsList.tsx";
 import { useAppStores } from "./AppContext.tsx";
 import { useBoard, useUnseen } from "./OpenItems.tsx";
 import { BrandMenu } from "./BrandMenu.tsx";
+import { RunIcon } from "./RunStrip.tsx";
 import { TrainIcon } from "./TrainStrip.tsx";
 
 export function TopBar({ children }: { readonly children?: ReactNode }) {
@@ -101,6 +102,7 @@ export function TopBar({ children }: { readonly children?: ReactNode }) {
         {urgent.unseenCount} urgent
       </button>
       <TrainIcon problem={trainProblem} />
+      <RunIcon />
       {children}
       <button
         id="menu"

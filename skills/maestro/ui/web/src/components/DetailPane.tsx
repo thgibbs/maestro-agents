@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { OPEN_WRITE_STATES, writeNeedsDismissal, writeViewable } from "../lib/controllerParse.ts";
-import { ownerWords, span, writeStateLabel, writeWindow } from "../lib/format.ts";
+import { flushSync } from "react-dom";
+import { OPEN_WRITE_STATES, writeNeedsDismissal, writeViewable, type ParsedProductionWrite } from "../lib/controllerParse.ts";
+import { ownerWords, span, writeRan, writeStateLabel, writeWindow } from "../lib/format.ts";
 import { InitiativeDetail, revisit } from "./Initiatives.tsx";
 import { membershipFailed, visibleAgentRows } from "../lib/leftPaneState.ts";
 import {
   mergeFinal as projectMergeFinal,
   trainStateOf as projectTrainStateOf,
+  waitsOnOwner,
   writesFor as projectWritesFor,
   type OrphanRow,
   type SyntheticOtherRow,
@@ -68,6 +70,75 @@ const WRITE_PILL: Readonly<Record<string, string>> = {
   unknown: "s-blocked",
 };
 
+/** One production write: on its proposer's screen, and in the top bar's list of those under way (#1638). */
+export function WriteRow({ w, onDismissed }: { readonly w: ParsedProductionWrite; readonly onDismissed?: () => void }) {
+  const { controllerStore } = useAppStores();
+  const snap = useSyncExternalStore(controllerStore.subscribe, controllerStore.getSnapshot);
+  const viewable = writeViewable(w);
+  const open = OPEN_WRITE_STATES.has(w.state);
+  const dismissible = writeNeedsDismissal(w.state);
+  const pillCls = Object.prototype.hasOwnProperty.call(WRITE_PILL, w.state)
+    ? WRITE_PILL[w.state]!
+    : "s-dead";
+  const since = [
+    writeRan(w),
+    w.proposer ? "by " + w.proposer : null,
+    w.proposedAt ? "proposed " + w.proposedAt : null,
+    w.ref,
+    open && w.expiresAt ? "expires " + w.expiresAt : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const result = !open
+    ? [w.reason || (w.exitCode !== null ? "Exit code " + w.exitCode : null), w.endedAt].filter(Boolean).join(" · ")
+    : "";
+  return (
+    <div className={"went " + w.state}>
+      <div className="l1">
+        <span className="wid">{"Write " + w.id}</span>
+        <span className={"pill " + pillCls}>
+          <span className="dot" />
+          <span className="pt" role="status">
+            {writeStateLabel(w)}
+          </span>
+        </span>
+        <span className="since">{since}</span>
+        {viewable ? (
+          <button className="wview" type="button" onClick={() => controllerStore.openWrite(w.id)}>
+            View
+          </button>
+        ) : dismissible ? (
+          <button
+            className="wdismiss"
+            type="button"
+            aria-label={"Dismiss write " + w.id}
+            onClick={() => {
+              flushSync(() => controllerStore.dismissWrite(w.id));
+              onDismissed?.();
+            }}
+          >
+            Dismiss
+          </button>
+        ) : null}
+      </div>
+      {w.why ? <div className="wwhy">{w.why}</div> : null}
+      {w.seriesCount > 0 ? (
+        <div className="wsn">{"A series of " + w.seriesCount + " files, run in order with one approval"}</div>
+      ) : null}
+      {open && w.startAt ? <div className="wwin">{writeWindow(w.startAt, w.endAt)}</div> : null}
+      {result ? <div className="wend">{result}</div> : null}
+      {viewable && snap.writeNote?.id === w.id ? (
+        <div
+          className={"apnote" + (snap.writeNote.bad ? " bad" : "")}
+          role={snap.writeNote.bad ? "alert" : "status"}
+        >
+          {snap.writeNote.text}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function WritesSection({
   agent,
   state,
@@ -92,67 +163,7 @@ function WritesSection({
       {!snap.controller.ok ? (
         <div className="ctlnote" role="alert">{"Showing the last read: " + snap.controller.why}</div>
       ) : null}
-      {list.map((w) => {
-        const viewable = writeViewable(w);
-        const open = OPEN_WRITE_STATES.has(w.state);
-        const dismissible = writeNeedsDismissal(w.state);
-        const pillCls = Object.prototype.hasOwnProperty.call(WRITE_PILL, w.state)
-          ? WRITE_PILL[w.state]!
-          : "s-dead";
-        const since = [
-          w.proposer ? "by " + w.proposer : null,
-          w.proposedAt ? "proposed " + w.proposedAt : null,
-          w.ref,
-          open && w.expiresAt ? "expires " + w.expiresAt : null,
-        ]
-          .filter(Boolean)
-          .join(" · ");
-        const result = !open
-          ? [w.reason || (w.exitCode !== null ? "Exit code " + w.exitCode : null), w.endedAt].filter(Boolean).join(" · ")
-          : "";
-        return (
-          <div key={w.id} className={"went " + w.state}>
-            <div className="l1">
-              <span className="wid">{"Write " + w.id}</span>
-              <span className={"pill " + pillCls}>
-                <span className="dot" />
-                <span className="pt" role="status">
-                  {writeStateLabel(w)}
-                </span>
-              </span>
-              <span className="since">{since}</span>
-              {viewable ? (
-                <button className="wview" type="button" onClick={() => controllerStore.openWrite(w.id)}>
-                  View
-                </button>
-              ) : dismissible ? (
-                <button
-                  className="wdismiss"
-                  type="button"
-                  aria-label={"Dismiss write " + w.id}
-                  onClick={() => controllerStore.dismissWrite(w.id)}
-                >
-                  Dismiss
-                </button>
-              ) : null}
-            </div>
-            {w.why ? <div className="wwhy">{w.why}</div> : null}
-            {w.seriesCount > 0 ? (
-              <div className="wsn">{"A series of " + w.seriesCount + " files, run in order with one approval"}</div>
-            ) : null}
-            {open && w.startAt ? <div className="wwin">{writeWindow(w.startAt, w.endAt)}</div> : null}
-            {result ? <div className="wend">{result}</div> : null}
-            {viewable && snap.writeNote?.id === w.id ? (
-              <div
-                className={"apnote" + (snap.writeNote.bad ? " bad" : "")}
-                role={snap.writeNote.bad ? "alert" : "status"}
-              >
-                {snap.writeNote.text}
-              </div>
-            ) : null}
-          </div>
-        );
-      })}
+      {list.map((w) => <WriteRow key={w.id} w={w} />)}
     </div>
   );
 }
@@ -316,7 +327,8 @@ function AgentDetailView({
     <>
       <StaleNote state={state} read="status" />
       <div className="agent-heading">
-        <AgentIdentity agent={agent} seat={seat} />
+        <AgentIdentity agent={agent} seat={seat}
+          playing={waitsOnOwner(agent, ctlNow, state, ctlSnap.writesRead)} />
         <h2><span>{agent.nickname}</span></h2>
         {showBlocked ? <span className="pill s-blocked"><span className="dot" />blocked</span> : null}
       </div>

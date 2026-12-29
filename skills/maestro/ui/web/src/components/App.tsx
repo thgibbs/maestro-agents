@@ -14,6 +14,7 @@ import { SettingsDialog } from "./SettingsDialog.tsx";
 import { StatsView } from "./StatsView.tsx";
 import { ToolPop } from "./ToolPop.tsx";
 import { ReleaseRows } from "./ReleaseRows.tsx";
+import { RunStrip } from "./RunStrip.tsx";
 import { TrainStrip } from "./TrainStrip.tsx";
 import { WriteOverlay } from "./WriteOverlay.tsx";
 
@@ -34,6 +35,7 @@ export function App({ onCloseDrawer, onBackToDrawer, onCloseDetail }: AppProps) 
       <LiveHeader />
       <ReleaseRows />
       <TrainStrip />
+      <RunStrip />
       <main className="grid" data-tablet={ui.tabletChat ? "chat" : "detail"} hidden={isStats}>
         <LeftPane />
         <button className="tablet-switch linkish" onClick={() => uiStore.showTabletChat(!ui.tabletChat)}>

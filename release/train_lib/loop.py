@@ -77,7 +77,7 @@ from .deploy import DeployRun, complete_notice, deployed_shas, production_holds,
 from .trainstate import (
     current_hold, is_window_held, kept_pins, pin_id, pin_override, requested_join, resuming_window_join, wave_state,
 )
-from .serve import approve_offer, train_token
+from .serve import approve_offer, read_reviews, train_token
 from .store import StoreError
 from .sender import DROPPED, base_dedupe
 from .waves import chain_lowers, chain_tops, lands_in, repo_of, spread_holds, wave_summary
@@ -137,16 +137,16 @@ def approval_view(items, approved):
     return view
 
 
-def ship_ready_problem(record, row, items, approved):
+def ship_ready_problem(record, row, items, approved, reviews):
     """Why a PR marked ship when ready (#130) isn't ready for the owner's approval, or None: its ledger state is
-    pr-open, the owner API would offer Approve on these facts (approve_offer: open, not a draft, a head, a
-    worktree, no bare item holding it, not already approved), GitHub says it's MERGEABLE, and its checks pass (a
-    SUCCESS rollup, or none configured)."""
+    pr-open, the owner API would offer Approve on these facts (approve_offer: open, not a draft, its review finished, a
+    head, a worktree, no bare item holding it, not already approved), GitHub says it's MERGEABLE, and its checks pass
+    (a SUCCESS rollup, or none configured)."""
     if record is None:
         return "it isn't in the ledger"
     if record.get("state") != "pr-open":
         return f"it is {record.get('state')}"
-    _, why = approve_offer(record, row, items, approved)
+    _, why = approve_offer(record, row, items, approved, reviews)
     if why:
         return why
     if row.get("mergeable") != "MERGEABLE":
@@ -774,8 +774,9 @@ class Loop:
             items, aliases = self.controller.items()
             approved = self.controller.current_approvals()
             cautions = self.controller.caution_flags()
+            reviews = read_reviews()
             for key, flag in self.controller.ship_when_ready_flags().items():
-                if flag["fired"] or ship_ready_problem(items.get(key), rows.get(key), items, approved):
+                if flag["fired"] or ship_ready_problem(items.get(key), rows.get(key), items, approved, reviews):
                     continue
                 mark = approval_mark(items, key)
                 problem = approval_problem(items, aliases, {"item": key}, mark)

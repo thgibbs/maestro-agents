@@ -1,47 +1,59 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { prefersReducedMotion } from "../lib/motion.ts";
 import type { AgentRow, SeatView } from "../types/api.ts";
 import { useAppStores } from "./AppContext.tsx";
 
 const PORTRAIT_RETRY_MS = 30_000;
 
-function Portrait({ image, fallback, onResolved }: {
-  readonly image: string | null;
-  readonly fallback: string;
-  readonly onResolved?: (src: string | null) => void;
-}) {
+/** One picture's loading: tried again 30 s after it fails, and started afresh when its URL changes or goes. */
+function useImage(url: string | null) {
   const [status, setStatus] = useState<"loading" | "loaded" | "failed">("loading");
   const [retry, setRetry] = useState(0);
+  useLayoutEffect(() => () => {
+    setStatus("loading");
+    setRetry(0);
+  }, [url]);
   useEffect(() => {
-    if (!image || status !== "failed") return;
+    if (!url || status !== "failed") return;
     const timer = window.setTimeout(() => {
       setRetry(Date.now());
       setStatus("loading");
     }, PORTRAIT_RETRY_MS);
     return () => window.clearTimeout(timer);
-  }, [image, status]);
+  }, [url, status]);
+  return {
+    src: !url || status === "failed" ? null : retry ? url + (url.includes("?") ? "&" : "?") + "retry=" + retry : url,
+    loaded: url !== null && status === "loaded",
+    onLoad: () => setStatus("loaded"),
+    onError: () => setStatus("failed"),
+  };
+}
 
-  const url = image;
-  const src = url && retry ? url + (url.includes("?") ? "&" : "?") + "retry=" + retry : url;
+/** The still, with the GIF in its place while there's one to play (#1635). The GIF is asked for only then, and the still
+ * stays until it has loaded. */
+function Portrait({ image, motion = null, fallback, onResolved }: {
+  readonly image: string | null;
+  readonly motion?: string | null;
+  readonly fallback: string;
+  readonly onResolved?: (src: string | null) => void;
+}) {
+  const still = useImage(image);
+  const gif = useImage(still.loaded ? motion : null);
+  const shown = gif.loaded ? gif.src : still.loaded ? still.src : null;
+  useEffect(() => onResolved?.(shown), [onResolved, shown]);
   return (
     <>
-      {src && status !== "failed" ? (
-        <img src={src} width={32} height={32} alt="" hidden={status !== "loaded"}
-          onLoad={() => {
-            setStatus("loaded");
-            onResolved?.(src);
-          }} onError={() => {
-            onResolved?.(null);
-            setStatus("failed");
-          }} />
-      ) : null}
-      {status !== "loaded" ? <span className="identity-fallback" aria-hidden="true">{fallback}</span> : null}
+      {[still, gif].map(({ src, onLoad, onError }, index) => src ? (
+        <img key={index} src={src} width={32} height={32} alt="" hidden={src !== shown} onLoad={onLoad} onError={onError} />
+      ) : null)}
+      {!shown ? <span className="identity-fallback" aria-hidden="true">{fallback}</span> : null}
     </>
   );
 }
 
 function portraitUrl(base: string, url: string | undefined) {
-  return url && /^\/api\/name-image\/[A-Za-z0-9][A-Za-z0-9_-]{0,79}\.png(?:\?(?:rev=[0-9a-f]{16}(?:&exp=[0-9]+&sig=[0-9a-f]{64})?|exp=[0-9]+&sig=[0-9a-f]{64}))?$/.test(url) ? base + url : null;
+  return url && /^\/api\/name-image\/[A-Za-z0-9][A-Za-z0-9_-]{0,79}\.(?:png|gif)(?:\?(?:rev=[0-9a-f]{16}(?:&exp=[0-9]+&sig=[0-9a-f]{64})?|exp=[0-9]+&sig=[0-9a-f]{64}))?$/.test(url) ? base + url : null;
 }
 
 export function AgentPortrait({ agent }: {
@@ -53,10 +65,12 @@ export function AgentPortrait({ agent }: {
     fallback={agent.emoji || (Array.from(agent.nickname)[0] ?? "?")} /></span>;
 }
 
-export function AgentIdentity({ agent, seat }: {
-  readonly agent: Pick<AgentRow, "nickname" | "emoji" | "image_url" | "pronouns" | "model" | "effort" | "idle_policy">
+export function AgentIdentity({ agent, seat, playing = false }: {
+  readonly agent: Pick<AgentRow, "nickname" | "emoji" | "image_url" | "motion_url" | "pronouns" | "model" | "effort" | "idle_policy">
     & Partial<Pick<AgentRow, "agent" | "description" | "state">>;
   readonly seat?: SeatView | undefined;
+  /** The agent needs the owner, so its portrait moves. */
+  readonly playing?: boolean;
 }) {
   const { auth } = useAppStores();
   const id = useId();
@@ -66,6 +80,7 @@ export function AgentIdentity({ agent, seat }: {
   const [open, setOpen] = useState(false);
   const nativePopover = typeof HTMLElement.prototype.showPopover === "function";
   const image = portraitUrl(auth.getBase(), agent.image_url);
+  const motion = playing ? portraitUrl(auth.getBase(), agent.motion_url) : null;
   const sourceKey = image ?? "";
   const [resolved, setResolved] = useState<{ key: string; src: string } | null>(null);
   const cardPortrait = resolved?.key === sourceKey ? resolved.src : null;
@@ -88,9 +103,9 @@ export function AgentIdentity({ agent, seat }: {
   ];
   const detailsKey = JSON.stringify(details);
 
-  function resolvePortrait(src: string | null) {
+  const resolvePortrait = useCallback((src: string | null) => {
     setResolved((prior) => src ? { key: sourceKey, src } : prior?.key === sourceKey ? null : prior);
-  }
+  }, [sourceKey]);
 
   function place() {
     if (!anchor.current || !panel.current) return;
@@ -160,6 +175,7 @@ export function AgentIdentity({ agent, seat }: {
   }, [hide, nativePopover, open]);
 
   const portrait = <Portrait key={sourceKey} image={image}
+    motion={motion && !prefersReducedMotion() ? motion : null}
     fallback={agent.emoji || agent.nickname.slice(0, 1)} onResolved={resolvePortrait} />;
 
   const card = (

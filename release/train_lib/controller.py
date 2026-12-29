@@ -91,7 +91,8 @@ from .live_checkout import (check_refusal, checkout_holds, count_range, current_
                             local_pin_refusal, on_origin_main, read_live_status)
 from .serve import (
     SERVE_DEFAULT_PORT, ReleaseServer, approve_offer, deploy_now_offer, override_offer, page_options,
-    read_page_data, refresh_timer, serve_url, snapshot_failure, train_token, window_only_hold_offer,
+    read_page_data, read_reviews, refresh_timer, review_problem, serve_url, snapshot_failure, train_token,
+    window_only_hold_offer,
 )
 from .owner_api import OwnerApi, github_closed, iso
 from .owner_key import OwnerKeyError, ensure_key
@@ -1568,7 +1569,7 @@ class Controller:
             last = parse_ts(record.get("last_ts"))
             if at and last and last > at and record.get("head") and record["head"] != head:
                 continue
-            offer, why = approve_offer(record, row, page["items"], approved)
+            offer, why = approve_offer(record, row, page["items"], approved, page["reviews"])
             items[key] = {"head": head, "can_approve": why is None and offer == head}
         return {"ok": True, "halted": None, "ts": iso(page["now"]), "items": items,
                 "facts_age_s": max(0, int((page["now"] - at).total_seconds())) if at else None,
@@ -2613,6 +2614,9 @@ class ControllerPage(ReleaseServer):
                 if problem:
                     return "refused", problem
                 record = items[key]
+                problem = review_problem(record, read_reviews())  # one may have been requested during the GitHub read
+                if problem:
+                    return "refused", f"{key} can't be approved now: {problem}. Nothing was recorded."
                 # An approval over Trakker's caution (#258) is recorded with it: its ready's note and its notice.
                 caution = self.controller.caution_flags().get(key)
                 args = types.SimpleNamespace(item=key, state="ready", head=head, by="owner", if_record=seen,
@@ -2707,7 +2711,8 @@ class ControllerPage(ReleaseServer):
             return "refused", f"{hold_text(key, hold)}. Nothing was recorded."
         # The page's own offer, from the facts snapshot it draws Approve from: what isn't
         # offered (a draft, closed, not in the snapshot yet) isn't approved behind its back.
-        offered, why = approve_offer(record, read_page_data(fold_snapshot=fold_snapshot)["rows"].get(key), items, approved)
+        page = read_page_data(fold_snapshot=fold_snapshot)
+        offered, why = approve_offer(record, page["rows"].get(key), items, approved, page["reviews"])
         if offered is None:
             return "refused", f"{key} can't be approved now: {why}. Nothing was recorded."
         if offered != head:

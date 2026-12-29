@@ -96,6 +96,13 @@ def history_there(queue):
                or glob.glob(glob.escape(os.path.join(directory, name)) + ".archive-*") for name in names)
 
 
+def review_waits_for_head(finish):
+    """Whether a review that ended this way (its finish) still waits for its worker to report a tested pushed head, with
+    `maestro review finish vN --head` (#1268): decided ready, and not taken as is. Until then its PR isn't ready."""
+    finish = finish or ""
+    return finish.startswith("decided ready") and " at " not in finish and not finish.endswith(" as is")
+
+
 def stopped_words(name, queue, project_file, overridden=False):
     """What a project with no history says, everywhere it says it."""
     directory = os.path.dirname(os.path.abspath(queue))

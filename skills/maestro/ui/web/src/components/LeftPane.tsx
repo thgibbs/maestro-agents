@@ -5,6 +5,7 @@ import {
   needsYou as projectNeedsYou,
   prGroupLabel,
   prGroups,
+  waitsOnOwner,
 } from "../lib/projections.ts";
 import { splitIdRefs } from "../lib/idRefs.ts";
 import { useDialogFocus } from "../lib/useDialogFocus.ts";
@@ -424,7 +425,8 @@ export function LeftPane() {
                         }
                       >
                         {profile ? (
-                          <AgentIdentity agent={profile} seat={seat} />
+                          <AgentIdentity agent={profile} seat={seat}
+                            playing={waitsOnOwner(profile, ctl.controller, state, ctl.writesRead)} />
                         ) : null}
                         {button}
                         {reviews.map((review) =>

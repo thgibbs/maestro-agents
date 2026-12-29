@@ -256,9 +256,9 @@ Once the PR is ready, the loop writes the owner's approval from it on its next f
 (`Loop.fire_ship_when_ready`): the same `ready` by the owner and approvals row as the owner API's
 Approve, with `source: "trakker"`, and the same `approved` notice, in one transaction, under the
 controller's lock with the flag and `approval_problem` read again. Ready means the ledger says
-`pr-open`, the owner API would offer Approve on the facts (open, not a draft, a head, a worktree, no
-bare item holding it), GitHub says `MERGEABLE`, and the head's check rollup is `SUCCESS` or there are
-no checks. The flag has fired once an approval of the item is written after it, so a crash on either
+`pr-open`, the owner API would offer Approve on the facts (open, not a draft, its
+Maestro review finished, a head, a worktree, no bare item holding it), GitHub says `MERGEABLE`, and
+the head's check rollup is `SUCCESS` or there are no checks. The flag has fired once an approval of the item is written after it, so a crash on either
 side of the commit writes it once; an Approve the owner makes himself meanwhile uses it up. From
 then on the approval is like any other: it carries across a push, and the train merges and deploys
 it through the controller's own steps, nothing else.

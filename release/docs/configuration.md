@@ -42,6 +42,11 @@ whose `train` commands find the project with no variable set. `project_for` and 
 `skills/maestro/bin/maestro_cli.py`'s, copied, so `train` and `maestro attach` place a folder by
 one rule; a test holds the copies equal.
 
+`github_updates` (#1636) is Maestro's: `true` wakes the project's Trakker when an issue the owner is subscribed to on GitHub
+gets a comment, closes or reopens ([GitHub issue updates](../../skills/maestro/docs/operations.md#github-issue-updates)).
+The default is `false`. release/ checks only that it's true or false. Deploy release/ code that knows the field before a
+project file lists it, as for `notify_sources`.
+
 `trakker_name` (#936) is the name the owner knows the project's Trakker by: 1 to 24 characters on one line, anything else
 refused. Maestro reads it, and its page's Settings writes it.
 

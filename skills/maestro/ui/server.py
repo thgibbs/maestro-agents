@@ -138,7 +138,7 @@ PHOTO_UPLOAD = "/api/photo"
 INITIATIVE_ATTACHMENT_UPLOAD = "/api/initiative/attachment"
 PHOTO_PREFIX = "/api/photo/"
 NAME_IMAGE_PREFIX = "/api/name-image/"
-NAME_IMAGE_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}\.png")
+NAME_IMAGE_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}\.(?:png|gif)")
 NAME_IMAGE_LIMIT = 256 * 1024
 MEDIA_CACHE = "private, max-age=3600"
 MEDIA_CHUNK_BYTES = 256 * 1024
@@ -856,7 +856,7 @@ def open_portrait(folder, filename, *, dir_fd=None):
     try:
         info = os.fstat(fd)
         if (not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= NAME_IMAGE_LIMIT
-                or photos.sniff(os.pread(fd, 16, 0)) != "png"):
+                or photos.sniff(os.pread(fd, 16, 0)) != filename[-3:]):
             raise MediaRefused(404, {"error": "not found"})
     except BaseException:
         os.close(fd)
@@ -2720,10 +2720,11 @@ class App:
 
     def open_name_image(self, filename):
         profiles = maestro_lib.pack_profiles(maestro_lib.names_source())
-        if not any(row.get("image") == filename for row in profiles):
+        # A name's GIF sits beside its PNG, the only one the pack names (#1635).
+        if not any(row.get("image") == filename[:-4] + ".png" for row in profiles):
             raise MediaRefused(404, {"error": "not found"})
         fd, info = open_name_image(filename)
-        return fd, info.st_size, "image/png"
+        return fd, info.st_size, data.MEDIA_TYPES[filename[-3:]][1]
 
     def photo_url(self, photo_id):
         url = PHOTO_PREFIX + photo_id

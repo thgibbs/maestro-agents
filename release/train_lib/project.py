@@ -46,6 +46,9 @@ A project is a directory, ~/.maestro/projects/<name>/, holding project.json:
                                               and names one worker to look into it, so a failed deploy
                                               pastes nothing into the workers' sessions (default true;
                                               false pastes it into each, as before #217)
+      "github_updates": true,                 optional: a comment, close or reopen on an issue the owner is
+                                              subscribed to on GitHub wakes Trakker (#1636; default false;
+                                              Maestro reads it; release/ only checks its shape)
       "trakker_session": {"model": "opus", "effort": "medium"}
                                               optional: the model and effort the Maestro page starts
                                               and restarts Trakker on (#1476; Maestro reads it;
@@ -117,7 +120,7 @@ PROJECT_FIELDS = ("name", "hook", "repos", "owner", "store", "state", "export", 
                   "hosts", "public_port", "launch_cwd", "owner_notices", "notify_sources", "trakker", "services",
                   "workstream_docs", "name_pack", "pre_merge", "join_wait_minutes", "trakker_session",
                   "trakker_name",
-                  "tools", "maestro_state", "wait_checks")
+                  "tools", "maestro_state", "wait_checks", "github_updates")
 # trakker_session's model and effort (#1476): a Claude model key and an effort word. Maestro checks the values.
 TRAKKER_SESSION_VALUE = re.compile(r"[a-z][a-z0-9-]{0,79}")
 # join_wait_minutes' bounds and default (#1333): a merged train's wait for joins, before its first deploy.
@@ -776,6 +779,9 @@ class Project:
             raise ProjectError(f"{where}: trakker must be true or false")
         # DeployRun.fail: with a Trakker, a failed deploy tells the owner only, and Trakker names one investigator (#217).
         self.trakker = trakker
+        if not isinstance(data.get("github_updates", False), bool):
+            # Maestro's (#1636): its forwarder reads the owner's GitHub notifications. Only the shape is release/'s.
+            raise ProjectError(f"{where}: github_updates must be true or false")
         session = data.get("trakker_session")
         if session is not None and not (isinstance(session, dict) and set(session) == {"model", "effort"} and all(
                 isinstance(value, str) and TRAKKER_SESSION_VALUE.fullmatch(value) for value in session.values())):

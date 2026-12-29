@@ -235,10 +235,24 @@ directly into `~/.maestro/name-images/` so paths look like `~/.maestro/name-imag
 folder level. Every project on that computer uses that same directory. No setting or service restart is needed.
 Maestro reads the local files only. Keep them out of Git.
 
-Every pack uses the common folder. The page serves only PNGs named in the project's current valid pack,
-up to 256 KiB each. It does not follow symlinks at the shared folders or image files. A missing or unreadable
-portrait falls back to the pack's emoji.
+Every pack uses the common folder. The page serves only PNGs named in the project's current valid pack, and
+the GIF beside each, up to 256 KiB each. It does not follow symlinks at the shared folders or image files. A
+missing or unreadable portrait falls back to the pack's emoji.
 
+A portrait can move while its agent needs you (#1635). Put a GIF beside the PNG under the same name, such as
+`cheetara.gif` beside `cheetara.png`; the pack still names only the PNG. The page plays the GIF while the agent is
+blocked, has a PR waiting for your approval, or has an open item or a production write waiting for your approval.
+It loads the GIF only then. The rest of the time, and always for someone whose device asks for reduced motion, it
+shows the PNG, as it does for a name with no GIF or one that won't load.
+
+So that nothing jumps when it starts, make the GIF small first, then save its own first frame as the PNG:
+
+```sh
+ffmpeg -i original.gif -filter_complex "[0]fps=8,scale=160:-1,split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse=dither=none" cheetara.gif
+ffmpeg -i cheetara.gif -frames:v 1 cheetara.png
+```
+
+To change the folder, back it up first: every project on the computer shares it.
 
 ### `maestro whoami [--json]`
 
@@ -253,6 +267,30 @@ guess.
 |---|---|
 | 0 | preview, write, or nothing to change |
 | 2 | refusal |
+
+### GitHub issue updates
+
+A project can have its Trakker woken when someone comments on, closes or reopens a GitHub issue the owner is subscribed to
+(#1636). It's off unless its `project.json` says:
+
+```
+"github_updates": true
+```
+
+- **Which issues:** the ones the owner is subscribed to, in the project's `repos`. Use GitHub's own Subscribe and Unsubscribe
+  buttons. GitHub also subscribes you when you open, comment on, are assigned or are mentioned in an issue.
+- **What wakes Trakker:** new comments, closes and reopens by anyone but the account `gh` is signed in to. Pull requests,
+  test runs, labels and edits don't.
+- **When it starts:** from the moment it's turned on. Turning it off and on again starts afresh.
+- **The sign-in:** the forwarder uses `gh` as the owner, on the machine it runs on. The one `gh auth login` makes in the
+  browser works. A token pasted in must be a classic one with the `repo` scope: GitHub refuses a fine-grained token here.
+  `gh auth status` shows which it is, and its scopes.
+- **What it costs:** about one check a minute for each repo. One with no news is free, but for one counted read an hour. Each
+  changed issue costs one more. It only reads: nothing is marked as read, changed or posted.
+- **When it can't read:** after three tries in a row Trakker is told once, and it keeps trying.
+
+Update Maestro and restart the project's release controller before adding the field: an older controller refuses a field it
+doesn't know. The forwarder reads the file afresh each time, so the change itself needs no restart.
 
 ### The forwarder
 

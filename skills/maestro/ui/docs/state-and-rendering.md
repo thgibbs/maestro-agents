@@ -62,6 +62,7 @@ showing what came at TIME" (a brief drop or server restart that reconnects withi
 | Live line | `status --json` `live`, as `top.live` in `/api/state`, under the top bar (The live line, below). Hidden when it's null |
 | Release train icon and strip | the controller's `train`: a train icon in the top bar while a train is active, merged work is stranded or a train note waits; a tap shows or hides the strip under the live line (The release train, below) |
 | Seats | `status --json` `seats` and `seats_error`, as `seats` (`data.seats_view`, `{seats, error}`, or null from an older bin/maestro). Not drawn: carried for maestro#458, which shows a seat's settings on hover or tap of its holder's image |
+| Running icon and list | the controller's `writes`: a running man in the top bar while an approved write is queued or running, or a failed one waits to be dismissed; a tap shows or hides the list (Production writes, below) |
 | Production writes | the controller's `writes`: an entry on the proposing agent's screen ("Other open items" when no listed agent proposed it), and an overlay from its View (Production writes, below) |
 | Agent list | `status --json` `sessions`, Maestro's own left out. Order: blocked, then sessions with open queue items (most first), then the rest by state (finished, working, background, idle, unknown, dead), then name. A session with `watched` false (#245: in the roots, neither launched nor taken over, so the watch says nothing of it) comes after every watched one, in that same order among themselves. Then "Orphaned PRs" when there are any (drawn by the page, not the server), and last "Other open items" when there are any (the page adds it itself when only a production write needs it) |
 | Orphaned PRs | the release controller's `items` that no listed agent's PR boxes show and that the owner can act on or are still moving (approvable; approved, merging, deploying, held or failed; merged or deployed only inside the active train), worked out by the page (The PR boxes, below). Its red count is how many of them the owner can approve now (`can_approve`), with no count at 0, as red means "needs you" everywhere on the page; its second line lists every orphan's ref (the first three, then "+N"). Its detail draws each as a full PR box |
@@ -384,6 +385,16 @@ its confirm off, and a good read that still offers it turns the confirm back on.
 Reject and its confirm are the neutral secondary button, the shape and size of Approve. `<WriteOverlay>` reconciles in
 place across the 5 s reads, keeping each block's scroll, the overlay's scroll, and a typed reject reason with its focus.
 
+**The running icon.** (#1638) A running man in the top bar, after the train icon, there while a write is `approved` and
+not `waiting`, `launching` or `running`, while its success still shows (above), and after a failed or unknown outcome until
+Dismiss. It's blue, green once only successes are left, and red with any failed or unknown write. With two or more it
+shows how many it lists, in the same colour. It moves only while a write is launching or running, never with reduced motion. Its label names
+each write and its state. A tap shows the list under the release train's strip and another hides it; it starts hidden,
+and it hides when the icon goes. The list has the same rows as the agents' screens, so Dismiss in either place clears
+both. A row says "running for 4m" from `started_at`, or "ran for 4m" once it succeeded or failed. When a
+controller read fails, the icon and list keep the last good read: the icon stops moving, its label says "from the last
+read", and the list says "Showing the last read:" and the problem.
+
 **A change of mount.** The mount in `/api/state` can change while the page is open (the server restarted with another
 project, or with none). Everything that leads to a controller write or shows its answer belongs to one mount:
 
@@ -462,7 +473,8 @@ Only fields the chat entries already carry (`id`, `kind`, `push`, `at`, `text`) 
 
 At 600 px and narrower the page is the conversation with Maestro alone. The top bar keeps Request deploy (top left),
 the urgent count, Maestro's alert pill and the health line; the agent count and the heading go.
-The live line isn't shown on a phone. The train icon sits in the top bar as on a desktop, and its strip shows above
+The live line isn't shown on a phone. While the running icon and the urgent count both show, the UTC clock is hidden, so the top
+bar keeps to one row with every icon showing at 360 px and up. The train icon sits in the top bar as on a desktop, and its strip shows above
 the conversation, whole, when tapped open. Open, it scrolls inside a third of the screen at most, and the conversation keeps at least
 260 px (the page scrolls beyond that). With the keyboard up the box wins (#176): `app.js` pins the page to
 `window.visualViewport` (the class `vv` and `--vvh`/`--vvtop` on the html element, re-read on its `resize` and `scroll`),

@@ -338,6 +338,18 @@ export function prGroups(
   return PR_GROUP_ORDER.filter((g) => counts.has(g)).map((group) => ({ group, count: counts.get(group) ?? 0 }));
 }
 
+/** #1635: whether the agent needs the owner now, so its portrait moves: blocked, an open item or a proposed write, or a
+ * PR waiting for approval. The facts its row's pill, badge and PR chip show. */
+export function waitsOnOwner(
+  row: AgentRowLike & { readonly state?: string | null | undefined },
+  controller: ParsedControllerState,
+  state: StateResponse,
+  writesRead: readonly ParsedProductionWrite[],
+): boolean {
+  return row.state === "blocked" || needsYou(row, state, writesRead) > 0 ||
+    prGroups(row, controller, state).some(({ group }) => group === "ask");
+}
+
 /** A PR chip's title and aria-label: its count and state. deploys: the project is known to deploy (knownToDeploy, #1543). */
 export function prGroupLabel(group: PrGroup, count: number, deploys: boolean): string {
   const prs = count + (count === 1 ? " PR" : " PRs");

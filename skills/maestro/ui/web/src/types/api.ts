@@ -183,6 +183,8 @@ export interface AgentRow {
   gemini_mark: string | null;
   emoji: string;
   image_url?: string;
+  /** The portrait's GIF, whose first frame is `image_url`'s picture (#1635). */
+  motion_url?: string;
   pronouns?: string;
   model?: string | null;
   effort?: string | null;

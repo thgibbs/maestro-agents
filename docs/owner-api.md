@@ -100,7 +100,7 @@ included. Items with no PR yet (bare worktree items) aren't listed.
 | `item` | `<repo>#<number>`. |
 | `head` | The full head SHA from the facts. Approve sends it back. `null` when the facts have none. |
 | `mark` | The approval mark (`ledger.approval_mark`): names the item's whole record as the owner saw it. Approve sends it back, and any worker note since makes it stale. |
-| `can_approve` | Whether Approve is offered now. |
+| `can_approve` | Whether Approve is offered now. Only once the PR's Maestro review has finished: none is open or waiting for a decision, and the newest finished (`serve.review_problem`, #1644). One decided ready counts once its worker has reported the tested commit (`maestro review finish vN --head`). A PR with no review is offered only when no worker opened it (its item has no `session`). When Maestro's review records (`maestro.db`) can't be read, nothing is offered and `reason` says so. |
 | `reason` | Why not, when `can_approve` is false. |
 | `title`, `url` | From GitHub. |
 | `body` | The PR description, or `null`. Secrets are masked (`failures.scrub`) and it's clipped at 20000 characters with a closing line saying so, by one function (`serve.pr_body`). It's someone's text: render it as text, never as HTML. |
