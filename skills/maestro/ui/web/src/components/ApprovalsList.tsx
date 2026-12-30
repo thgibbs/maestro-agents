@@ -7,6 +7,7 @@ import { offerWasApproved, type ApproveFailure, type ControllerSnapshot } from "
 import { NO_EVENT_SOURCE_TEXT } from "../stores/streamStore.ts";
 import type { PrChip, StateResponse } from "../types/api.ts";
 import { useAppStores } from "./AppContext.tsx";
+import { approvalKeys, useMarkSeen } from "./topMarker.ts";
 import { carriedText, PrApproveButton, PrApproveNote, PrCaution, PrCheckFailed, PrHold } from "./PrBox.tsx";
 
 interface PrContext {
@@ -118,6 +119,7 @@ export function ApprovalsList({ state }: { readonly state: StateResponse | null 
   const { streamStore, controllerStore, overlayStore } = useAppStores();
   const stream = useSyncExternalStore(streamStore.subscribe, streamStore.getSnapshot);
   const ctl = useSyncExternalStore(controllerStore.subscribe, controllerStore.getSnapshot);
+  useMarkSeen("drawer", approvalKeys(ctl, "readyPrs"));
 
   if (!ctl.controller.ok && isControllerLoading(ctl.controller.why)) {
     if (stream.state === null && (stream.downVisible || stream.unsupported)) {

@@ -207,7 +207,7 @@ triage walk or fires `owner_turn`.
 | 3 | ambiguous |
 | 1 | no match |
 
-`relay --history --json` (`--all` for every relay): `pending` and `relays`, each with `state`, `via`, `to`, `msg_id`, `held`,
+`relay --list --json` (pending and delivered relays; `--all` adds answered and dropped ones): `pending` and `relays`, each with `state`, `via`, `to`, `msg_id`, `held`,
 `delivered`, `response`, `failed`, `refused`, `uncertain`, `dropped`, `observed` (`unrecorded`, `ambiguous` for an old
 message relay); and `settle_error`.
 

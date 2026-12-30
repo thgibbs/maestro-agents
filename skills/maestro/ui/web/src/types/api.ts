@@ -413,6 +413,8 @@ export interface StateResponse {
   trakker?: { name: string; emoji?: string | null; image_url?: string | null; pronouns?: string | null };
   /** #1376: owner-triggered Trakker restart progress and outcome. */
   trakker_restart?: TrakkerRestartView | null;
+  /** #1650: set only where no Maestro project owns the checkout, so `maestro update` is what moves it. */
+  self_update?: { can_update: boolean; run: SelfUpdateRun | null } | null;
   /** #1295: each tool's usage against its plan's limits, for the Stats view's Limits card. Null before any reading. */
   limits?: LimitsView | null;
   /** #737 PR 3: Maestro-run reviews of PRs, by the PR's ref, newest first. */
@@ -421,6 +423,12 @@ export interface StateResponse {
   urgent_seen?: Record<string, number | null> | null;
   /** #925: dismissed production write tokens per train mount persisted in maestro.db. */
   dismissed_writes?: Record<string, string[]> | null;
+}
+
+/** #1650: the last `maestro update` the page ran. */
+export interface SelfUpdateRun {
+  state: "running" | "done" | "refused" | "attention" | "stopped";
+  text: string;
 }
 
 export type TrakkerRestartMode = "checkpoint" | "restart" | "start" | "finish";

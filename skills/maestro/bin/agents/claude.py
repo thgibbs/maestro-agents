@@ -225,6 +225,9 @@ def menu_block(box):
     return list(reversed(found))
 
 
+NO_MENU = "no menu shows {command} highlighted, so Enter can't be shown to run it"
+
+
 def tidy_box_problem(box, command):
     """After typing: the box holds exactly the command and nothing dim, and the slash menu right above it has one
     highlighted row, that command exactly. Seen live: the typed command is drawn in a colour, and Enter takes the highlighted
@@ -236,10 +239,15 @@ def tidy_box_problem(box, command):
         return f"the input box shows dim text, a suggestion or a hint, beside {command}"
     rows = [MENU_HIGHLIGHT.match(line) for line in menu_block(box) if re.match(r"^\s+❯\s", line)]
     if not rows:
-        return f"no menu shows {command} highlighted, so Enter can't be shown to run it"
+        return NO_MENU.format(command=command)
     if len(rows) > 1 or not rows[0] or rows[0].group(1) != command:
         return f"the menu's highlighted row isn't {command} alone, and Enter would take that row"
     return None
+
+
+def menu_missing(box, command):
+    """Whether the box holds exactly the command and only its menu isn't there (#1642)."""
+    return tidy_box_problem(box, command) == NO_MENU.format(command=command)
 
 
 def footer_shells(box):

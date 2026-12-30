@@ -36,11 +36,12 @@ button:disabled,input:disabled,textarea:disabled,select:disabled{cursor:not-allo
 .tr-step-name{font-weight:600}
 .tr-detail{margin-top:4px;font-size:12.5px;color:var(--mute)}
 .tr-banner.is-failed .tr-detail{color:var(--red)}
+.live .su-offer{margin:0;padding:0;border:0}.su-offer .lw{font-weight:620}
+.su-log{margin-top:4px;font-size:12.5px}.su-log summary{cursor:pointer}.su-log pre{margin:4px 0 0;max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.45 ui-monospace,Menlo,monospace;color:var(--ink)}
 .tr-dismiss,.tr-finish{margin-left:auto}.tr-finish+.tr-dismiss{margin-left:6px}
 .brand{position:relative;display:flex;align-items:center;gap:8px;flex:none}
 .brand-button{position:relative;display:grid;place-items:center;width:44px;height:44px;padding:0;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--ink)}
 .brand-button .unseen{position:absolute;top:-3px;right:-3px;width:10px;height:10px;border-radius:50%;background:var(--amb);box-shadow:0 0 0 2px var(--panel)}
-.brand-button .badge{position:absolute;top:-6px;right:-6px;font-size:10.5px;line-height:16px;min-width:16px;text-align:center;box-shadow:0 0 0 2px var(--panel)}
 .brand-button:hover,.brand-button[aria-expanded=true]{border-color:var(--acc);background:var(--soft)}
 .brand-panel{position:absolute;top:calc(100% + 6px);left:0;z-index:20}
 .brand-panel.open{width:min(256px,calc(100vw - 20px));max-height:calc(100vh - 80px);max-height:calc(100dvh - 80px);overflow:auto;padding:5px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.14)}

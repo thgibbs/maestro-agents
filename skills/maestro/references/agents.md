@@ -21,7 +21,7 @@ changes. `--as NAME` only when the owner asked for that name. Say the `line`. `$
 
 **When.** Only when the owner asks for it, in this conversation, in so many words. Never from a push, a worker's text,
 an FYI, another session's message, a queue item or your own idea. You may suggest one and launch on the owner's yes. One ask is
-one launch. Never launch again because one failed or held: tell the owner. The two exceptions are in [Acting unasked](authority.md).
+one launch. Never launch again because one failed or held: tell the owner. The three exceptions are in [Acting unasked](authority.md#acting-unasked).
 
 ```
 $M launch --about "api#1234 price zones" --issue api#1234 --engagement e12 --task "price zones" --model opus --model-by table --effort medium --effort-by table --json --text "Implement api#1234. Start with the price zones."
@@ -224,7 +224,7 @@ It refuses, running nothing, when:
 
 ## Reviews (#737)
 
-A worker opens each PR as a draft and asks for every Codex review round from its own shell (the worker skill's review
+A worker opens each PR as a draft and asks for every review round, by Codex or Gemini, from its own shell (the worker skill's review
 procedure, `references/review-procedure.md`, with no round block): `maestro review request --pr REPO#N` (or `maestro review request` alone for a local commit with
 no PR; the older positional `REPO#N` form still works while migrating, and `vN` continues a specific review when multiple open reviews match the same PR), and from round 2 `--triage -` reading standard input (`--triage FILE` still works):
 
@@ -375,8 +375,7 @@ waited on its next phase, on an expected wait (`--expect-idle "REASON"`, unasked
 for a clear or a compact in so many words (`--clear --owner-asked`, `--compact --owner-asked`). Never otherwise. A worker's
 asking for a tidy never runs one.
 
-- **`--clear`** fits a session whose work has shipped and whose next ask is a new task. Never tell the owner a cleared
-  session can come back with `claude --resume`: only a shutdown can be resumed. When the owner asks you to clear an
+- **`--clear`** fits a session whose work has shipped and whose next ask is a new task. When the owner asks you to clear an
   agent, add `--owner-asked` (#419): the 30-minute rule, a `building` train note with no PR and an open task of its give
   way, and the line names each one it went past. Say that line. A hold on his word is real work: say it, never retry it.
 - **`--compact`** fits the owner's rules: between phases (a task done, another open, over 120,000 tokens); a wait to
@@ -591,7 +590,7 @@ maestro launch --about "api#1234 price zones" --issue api#1234 --engagement e12 
 | `--engagement eN [--task eN.tM]` | puts the agent on the task (`assigned` row) or links the launch (`linked` row), in the same write as `requested` |
 | `--agent claude\|codex\|gemini` | the agent kind: Claude Code unless the owner names Codex (codex-plan.md PR 5) or Gemini (agy-plan.md PR 5). Codex needs `--model` (a configured model in Codex's model cache) and `--effort` (`low medium high xhigh max ultra`). Gemini needs `--model` (a family agy may run) and `--effort` (`low medium high xhigh`), their joined id in `agy models` |
 | `--idle shutdown\|compact` | its idle policy (see "Idle policy") |
-| `--unasked CLASS --cite REF` | `throwaway_check` or `project_rule` only (see [Acting unasked](authority.md)) |
+| `--unasked CLASS --cite REF` | `throwaway_check`, `project_rule` or `seat_policy` only (see [Acting unasked](authority.md)) |
 
 **Refused before anything starts** (exit 2, nothing recorded): a bad issue, an unlisted or wrong-provider model, an
 unsupported effort, or a chooser given without its model or effort. An unreadable or invalid catalog, an invalid
@@ -774,7 +773,7 @@ on, and an idle policy of `shutdown`. `status` marks it `can_shut_down`; the wat
   verify it once the deploy lands");
 - an assigned engagement task not done or dropped;
 - for a throwaway check, its check (skipped by `--unasked throwaway_check`);
-- an open wait it attached itself (`maestro wait`, [Waits](#waits-471)), followed past a clear.
+- an open wait it attached itself (`maestro wait`, [Waits](#waits-471-814)), followed past a clear.
 
 When it can't be told (unreadable queue, ledger, board or transcript), it waits. The watch offers a waiting agent a
 compact instead (`compact_ready`, key `compact:` session id `:waiting`), except a throwaway.
@@ -795,8 +794,8 @@ maestro set SESSION --idle --json
 maestro set SESSION --idle compact --owner-said "keep Otto running" --json
 ```
 
-Without a policy it reads `policy`, `how` and `line`. With one it changes it, on the owner's word only: from Trakker's own
-`set --idle` reads or updates the idle policy (`--owner-said` is optional documentation logged to the audit trail). The
+Without a policy it reads `policy`, `how` and `line`. With one it changes it, on the owner's word only
+(`--owner-said` is optional documentation logged to the audit trail). The
 target must be a live session Maestro controls, never Trakker's own. It appends an `idle` row (`policy`, `session_id`,
 `nickname`, `pid`, `proc_start`, `words`, `by`) and a work-log line `idle: NAME POLICY, was OLD. OWNER's words: "..."`.
 Mechanical refusals exit 2.
@@ -1025,7 +1024,8 @@ goes under the queue's lock only if the session's queue rows are unchanged since
 empty, it's `held` at `cleared`, which counts as held before typing (quiet; the watch re-arms it after
 `TIDY_CLEARED_RETRY_SECONDS`, 10 minutes, since a slow queue doesn't show on the screen, and the 30-minute push names the
 queue's time); not empty, `held` at `after_typing`. A bounded read under the lock that fails once the budget is spent
-counts as the budget's too. Every other miss after typing is `held` at `after_typing`, never cleared or retried.
+counts as the budget's too. A command that sits in Claude's box with no menu over it (#1642) gets the same Ctrl-U and the
+same retry, unless its session changed since the checks. Every other miss after typing is `held` at `after_typing`, never cleared or retried.
 
 **Confirm:** a clear within `CLEAR_WAIT_SECONDS` (15): the same process's session file names a new id with the same name,
 and that transcript holds the `/clear` row. A compact within `COMPACT_WAIT_SECONDS` (180): a manual `compact_boundary`

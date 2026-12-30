@@ -1,10 +1,18 @@
 # Updating Maestro
 
-Run this in your own terminal. It updates every project on the machine:
+While your page runs, it looks for a new version every hour. When there is one, an update icon shows at the top. Tap it,
+then **Update**. That runs the command below. The page restarts partway, comes back by itself, and shows how the update
+went until you dismiss it. A check that fails, such as when you're offline, says nothing and is made again an hour
+later.
+
+You can also run it in your own terminal. A page opened without Tailscale shows this command in place of the button, because
+its address changes when it restarts:
 
 ```
 ~/.claude/skills/maestro/bin/maestro update
 ```
+
+Either way, it updates every project on the machine:
 
 1. It fetches `main` from the repo your Maestro was cloned from, and lists what's new.
 2. It stops, with nothing changed, if the checkout has local changes or isn't on `main`, or a release train is moving it.
@@ -16,7 +24,11 @@ Run this in your own terminal. It updates every project on the machine:
 6. It checks which version each one runs, and prints anything left for you to do, such as a `maestro setup` step.
 
 Trakker and running agents keep going. If something didn't restart, run it again: it only restarts what's still on older
-code. It exits 0 when it's done, 2 when it changed nothing, and 4 when something is left to do.
+code. On the page, this shows with what the update said. In a terminal, it exits 0 when it's done, 2 when it changed
+nothing, and 4 when something is left to do.
+
+If one of your projects has the Maestro checkout in its `agent_roots`, there's no hourly check, and the button isn't offered
+unless that project's release controller deploys Maestro.
 
 ## Going back
 

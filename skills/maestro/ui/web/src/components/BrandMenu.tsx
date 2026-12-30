@@ -14,7 +14,7 @@ export function BrandMenu({ needsYou, unseen = 0 }: { readonly needsYou: number;
   const { auth, streamStore, uiStore, settingsStore, toolStore, trakkerRestartStore } = useAppStores();
   const { base } = useSyncExternalStore(auth.subscribe, auth.getSnapshot);
   const { state } = useSyncExternalStore(streamStore.subscribe, streamStore.getSnapshot);
-  const { view, isPhone } = useSyncExternalStore(uiStore.subscribe, uiStore.getSnapshot);
+  const { view } = useSyncExternalStore(uiStore.subscribe, uiStore.getSnapshot);
   const restartLocal = useSyncExternalStore(trakkerRestartStore.subscribe, trakkerRestartStore.getSnapshot);
   const restartRunning = restartLocal.sending || state?.trakker_restart?.state === "running";
   // #1476: the server says none runs and it has finished looking.
@@ -95,21 +95,13 @@ export function BrandMenu({ needsYou, unseen = 0 }: { readonly needsYou: number;
     choices[index]?.focus();
   }
 
-  const phoneNeedsYou = isPhone ? needsYou : 0;
-  const showBadge = phoneNeedsYou > 0;
-  const showUnseen = !showBadge && unseen > 0;
-  const notes: string[] = [];
-  if (unseen > 0) notes.push(unseen + " new");
-  if (phoneNeedsYou > 0) notes.push(phoneNeedsYou + " need you");
-  const buttonLabel = notes.length ? "Maestro menu, " + notes.join(", ") : "Maestro menu";
-
   return (
     <div className="brand" ref={brandRef} onKeyDown={handleKeys}>
       <button
         className="brand-button"
         ref={buttonRef}
         type="button"
-        aria-label={buttonLabel}
+        aria-label={unseen > 0 ? "Maestro menu, " + unseen + " new" : "Maestro menu"}
         aria-expanded={open}
         aria-controls="maestro-menu"
         onClick={(ev) => {
@@ -119,13 +111,7 @@ export function BrandMenu({ needsYou, unseen = 0 }: { readonly needsYou: number;
         }}
       >
         <img src={base + "/static/conductor.webp"} width="38" height="30" alt="" />
-        {showBadge ? (
-          <span className="badge" aria-hidden="true">
-            {String(phoneNeedsYou)}
-          </span>
-        ) : showUnseen ? (
-          <span className="unseen" aria-hidden="true" />
-        ) : null}
+        {unseen > 0 ? <span className="unseen" aria-hidden="true" /> : null}
       </button>
       <h1>Maestro</h1>
       <div

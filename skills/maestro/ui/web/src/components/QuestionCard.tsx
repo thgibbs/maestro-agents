@@ -1,8 +1,11 @@
+import { useSyncExternalStore } from "react";
 import { hasDir, runnable } from "../lib/shell.ts";
+import { itemKey } from "../stores/itemsSeenStore.ts";
 import type { QuestionItem } from "../types/api.ts";
 import { useAppStores } from "./AppContext.tsx";
 import { QuestionThumbs } from "./AttachmentsSection.tsx";
 import { LinkedText, RichText } from "./RichText.tsx";
+import { useMarkSeen } from "./topMarker.ts";
 
 // Only link the project page at the end of expiry_action, never URLs in arbitrary questions or rationales.
 const expiryPage = /^Writes [0-9, -]+ expired and never ran\. Still needed\? Ask the proposer to file replacements and review them on (the Maestro page|https:\/\/[A-Za-z0-9.-]+(?::[0-9]+)?\/[A-Za-z0-9][A-Za-z0-9_-]*\/)$/;
@@ -14,7 +17,12 @@ export function QuestionCard({
   readonly item: QuestionItem;
   readonly owner: string | null;
 }) {
-  const { overlayBridge } = useAppStores();
+  const { overlayBridge, streamStore, uiStore } = useAppStores();
+  const { state } = useSyncExternalStore(streamStore.subscribe, streamStore.getSnapshot);
+  const { isPhone } = useSyncExternalStore(uiStore.subscribe, uiStore.getSnapshot);
+  // A wider page can show an agent the owner didn't pick, so there an item the Open items list holds waits to be seen in it.
+  const listed = state?.open_items?.find((row) => row.id === item.id);
+  useMarkSeen("detail", listed ? (isPhone ? [itemKey(listed)] : []) : item.id ? [item.id] : []);
 
   const isRunnable = runnable(item);
   const body = item.briefing || item.prompt;

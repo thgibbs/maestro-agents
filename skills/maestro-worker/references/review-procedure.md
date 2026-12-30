@@ -1,8 +1,8 @@
 # The review procedure
 
-Every review round of a PR or a plan, step by step. Read it before your first `review request` and each time a `[Maestro review]` message wakes you. `$WT` is your worktree's absolute path.
+Every review round of a PR or a plan, step by step. Read it before your first `review request` and each time a `[Maestro review]` message wakes you.
 
-Maestro runs the reviews: you ask for each round, and Maestro runs Codex on the commit, stores the round and its findings, reports the cap, and wakes you when the round ends. Maestro keeps every round's record, so you write no round block and no review ledger.
+Maestro runs the reviews: you ask for each round, and Maestro runs the reviewer, Codex or Gemini, on the commit, stores the round and its findings, reports the cap, and wakes you when the round ends. Maestro keeps every round's record, so you write no round block and no review ledger.
 
 ## No other review
 
@@ -17,14 +17,14 @@ Commit every change: a round reviews committed work only. For a PR, run the chan
 ## 2. Ask for the round
 
 ```bash
-~/.claude/skills/maestro/bin/maestro review request <repo>#<PR>                          # round 1 of the PR's review
-~/.claude/skills/maestro/bin/maestro review request <repo>#<PR> --triage "$(git -C "$WT" rev-parse --absolute-git-dir)/triage"  # each later round, after findings
-~/.claude/skills/maestro/bin/maestro review request                          # a plan, or work with no PR yet
-~/.claude/skills/maestro/bin/maestro review request --triage "$(git -C "$WT" rev-parse --absolute-git-dir)/triage"  # its later rounds
+~/.claude/skills/maestro/bin/maestro review request --pr <repo>#<PR>              # round 1 of the PR's review
+~/.claude/skills/maestro/bin/maestro review request --pr <repo>#<PR> --triage -   # each later round, after findings
+~/.claude/skills/maestro/bin/maestro review request                               # a plan, or work with no PR yet
+~/.claude/skills/maestro/bin/maestro review request --triage -                    # its later rounds
 ```
 
-- Ask for every later round in round 1's form, the PR or none, plus `--triage`.
-- `<PR>` is the pull request's number, from the URL `gh pr create` printed, not the issue's: an issue as the target leaves the review without a PR.
+- Ask for every later round in round 1's form, the PR or none, plus `--triage -` with the triage on standard input ([step 6](#6-write-the-triage)).
+- `<PR>` is the pull request's number, from the URL `gh pr create` printed, not the issue's: an issue's number there leaves the review without a PR.
 - Maestro finds your worktree and picks a document or code review itself.
 - `--rounds N` sets the review's round limit, more or fewer than the default. Maestro accepts any number from 1; set it only on the orchestrator's word.
 
@@ -38,7 +38,7 @@ Never push during a round: the round reviews the commit it was asked for, and a 
 
 - **Clean**: the review is finished. For a PR, run the full gate now if its head doesn't have a passing run yet. If it fails, fix it, commit, run it again and push once it passes: there's no further round, so say in your turn what changed. A maestro PR stays in draft until its pushed head has a passing full-run record, then Maestro marks it ready; any other PR is marked ready at the clean round, so run the gate right away. Report the review and the gate's result, and go back to the task: after a clean plan review, build the plan; with work left, such as PR CI still to drive green, finish it.
 - **Findings**: go on to step 5. A wake that says "It was round N of N" is at the cap: steps 5 and 6, then [step 8](#8-at-the-cap).
-- **No verdict** (a Codex limit, an empty answer, the time limit): Maestro runs the round once more on its own. If that gets no verdict too, it tells the owner and wakes you; wait for the owner's word. There's no fallback reviewer.
+- **No verdict** (the reviewer's usage limit, an empty answer, the time limit): Maestro runs the round once more on its own. If that gets no verdict too, it tells the owner and wakes you; wait for the owner's word. There's no fallback reviewer.
 - **Didn't run** (the PR's head isn't the commit you asked about, or it's closed): fix what it names, then ask again (step 2).
 - **Stopped**: the review is over and never marks the PR ready. Asked for again, the PR gets a new review with a fresh round count.
 
@@ -70,9 +70,9 @@ Rules for triage. At the cap, [report and wait](#8-at-the-cap) before applying a
 - If a finding recurs at a place you already fixed, don't fix it again — flag the intent disagreement to the owner before the cap or to the orchestrator at the cap. A finding at a place your fix missed is a `fix` (cover it, and look again for more of the same), or an `ask` where the rules above require one.
 - Pure documentation wordsmithing is `doc`; a doc-wording-only round is convergence. For a plan or docs review, missing phases, broken verification steps, or skipped security checks are Fix.
 
-## 6. Write the triage file
+## 6. Write the triage
 
-Write it in git's own folder, `"$(git -C "$WT" rev-parse --absolute-git-dir)/triage"` (a file in the worktree would be committed or leave it dirty, and a sandboxed worker can write git's folder but not one beside the worktree), one line per finding of the round, using one of the buckets above:
+One line per finding of the round, using one of the buckets above:
 
 ```
 f1 fix: the guard now checks state.reapplying (b4e1f02)
@@ -80,19 +80,19 @@ f2 incorrect: declined because the headline is conditional already, line 451
 f3 test: added test_pending_truck_blocks_submit
 ```
 
-Maestro refuses a triage that skips a finding, names one that doesn't exist, or uses another bucket.
+Submit nothing yet: step 7, or step 8 at the cap, says which command takes these lines on standard input (`--triage - <<'EOF'`, the lines, then `EOF`). Maestro refuses a triage that skips a finding, names one that doesn't exist, or uses another bucket.
 
 ## 7. Before the cap: decide what comes next
 
 At the cap, skip to [step 8](#8-at-the-cap) instead.
 
-- **Changes to review** (any Fix or taken Widen): apply them and any Test-boundary findings, run the changed suites or files, commit, and for a PR push. Ask for the next round with `--triage` (step 2).
+- **Changes to review** (any Fix or taken Widen): apply them and any Test-boundary findings, run the changed suites or files, commit, and for a PR push. Only then ask for the next round with `--triage -` (step 2).
 - **Converged** when every finding is a nit, documentation fix, incorrect ask or edge case. Apply the changes you take and explain every decline. Test and commit changes. For a PR, run the full gate on the final commit and push any changes. A maestro PR stays draft until the pushed head has a passing full-run record. Finish without another round, then end your turn and wait for the orchestrator's decision:
   ```bash
-  ~/.claude/skills/maestro/bin/maestro review finish v12 --triage "$(git -C "$WT" rev-parse --absolute-git-dir)/triage"
+  ~/.claude/skills/maestro/bin/maestro review finish v12 --triage -   # step 6's lines on standard input
   ```
 - A `fix`, taken `widen`, `test` or `noise` requires another round. An unresolved `ask` blocks both finishing and requesting another round. Get the answer through the orchestrator first.
-- For a linked Open items answer, check `review show vN`. Apply requested fixes with tests. In your next request, `ask` resolves to the recorded outcome automatically. You can also write `fix` with what changed or `owner-declined` with the reason when the recorded decision matches. A decision the orchestrator records from the owner's words in chat answers the findings it names (`review decide vN ... --owner-said ... --findings f1`): `ask` on those then goes through, and `review show` has the owner's words. A decision that names none, such as one more round, answers none. For other answers, replace `ask` with the resulting bucket and record the answer in the reason. A triage saved with `review finish` is checked the same way when you ask for another round, so an `ask` in it holds the round until the owner answers, even if you give a new triage file.
+- For a linked Open items answer, check `review show vN`. Apply requested fixes with tests. In your next request, `ask` resolves to the recorded outcome automatically. You can also write `fix` with what changed or `owner-declined` with the reason when the recorded decision matches. A decision the orchestrator records from the owner's words in chat answers the findings it names (`review decide vN ... --owner-said ... --findings f1`): `ask` on those then goes through, and `review show` has the owner's words. A decision that names none, such as one more round, answers none. For other answers, replace `ask` with the resulting bucket and record the answer in the reason. A triage saved with `review finish` is checked the same way when you ask for another round, so an `ask` in it holds the round until the owner answers, even if you give a new triage.
 - Maestro doesn't enforce round counts: it records a round past the cap, a new review after a stop, a different `--rounds` or an early finish. Do those only on the orchestrator's word.
 - **Stop** a review whose PR is dropped or replaced: `~/.claude/skills/maestro/bin/maestro review stop v12 --why "<one line>"` (Tier 3: preview the dry run, then re-run with `--confirm <token>`).
 
@@ -102,7 +102,7 @@ The cap is 4 rounds for code and 2 for documents by default, or the limit `--rou
 
 1. Triage the last round's findings (steps 5 and 6), but change nothing yet. The orchestrator decides in every project, including design and risk findings within scope. Reserve `ask` for a decision only the owner can make.
 2. For each finding, give the path, test or reproduction that confirms or refutes it, how likely it is in production and the proposed fix size. Flag new issues caused by fixes and compounding edge cases.
-3. Submit it: `~/.claude/skills/maestro/bin/maestro review finish vN --triage FILE`, one line per finding.
+3. Submit it: `~/.claude/skills/maestro/bin/maestro review finish vN --triage -`, with step 6's lines on standard input.
 4. End your turn with the size of each proposed fix. Wait for the orchestrator's word before making any changes, even small fixes or tests.
 5. On its word for another round, apply the selected fixes with tests and request the round with triage (steps 1 and 2). An early finish also sends the orchestrator the triage and leaves the PR in draft.
 

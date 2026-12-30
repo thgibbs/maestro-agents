@@ -1,27 +1,6 @@
 # Authority
 
-## Three command tiers
-
-Trakker follows the owner's rules itself. Maestro guides rather than policing with authority refusals:
-
-- **Tier 1 (read-only and bookkeeping):** runs directly.
-- **Tier 2 (advisory warnings + audit log):** commands with owner-rule conventions (including `launch`, `relay`, `set`,
-  `takeover`, `restart`, `seat`, `hold`, `rules`, `learned`, `item settle`, `engage`,
-  `review decide`, `council start|answer|revise|resume`, and `release` commands other than `rerun`) run and emit an advisory warning + audit-log entry instead of refusing for missing owner words or policy
-  mismatches.
-- **Initiative writes** require a verified Trakker session, including membership changes at handoff.
-  Quote the owner's words for creation, title or state changes and notes. The owner can also add notes on the page.
-- **Tier 3 (dry run, then `--confirm <token>`):** the 10 hard-to-undo commands (`shutdown` single-agent, `tidy`,
-  `answer`, `handoff`, `release rerun`, `review stop`, `council cancel`, `setup`,
-  `attachments --remove`/`--unkeep`, and `peer` send) print a dry-run preview and a confirmation token first; re-run
-  with `--confirm <token>` to execute (bulk `shutdown --all` uses bare `--confirm`, not a token). A stale or
-  mismatched token refuses and prints a fresh preview. The watch's own automatic actions (shutdowns, tidies, retries)
-  skip the Tier 3 dry-run step and run directly.
-- **`--owner-said`, `--words`, `--cite`, and `--unasked`** are optional documentation flags logged for the audit trail,
-  not authority keys.
-- **What still refuses:** mechanical safety checks (invalid targets, unreadable stores, live-pane and typing guards,
-  `--idle compact` without a seat on a `project_rule` launch, permission prompts on `answer`, the Maestro-session
-  boundary on `release ship-when-ready`) and owner-only page approvals (`propose-write`, merges, deploys).
+The three command tiers, and what still refuses, are in [the skill's guardrails](../SKILL.md#what-trakker-is-for).
 
 ## Guardrail
 
@@ -40,7 +19,7 @@ the checkpoint, and a peer message's row and log lines. What each may do, and wh
 | `$M takeover` | on the owner's word only, for the session they named |
 | `$M name` | `$M start` names each eligible session at the start of a session; to set or change a topic |
 | `$M tidy` | as [Clearing and compacting](agents.md) says |
-| `$M launch` | only on the owner's explicit ask; unasked only as `throwaway_check` or `project_rule` |
+| `$M launch` | only on the owner's explicit ask; unasked only as `throwaway_check`, `project_rule` or `seat_policy` |
 | `$M shutdown` | on the owner's say for that agent (Tier 3: dry run, then `--confirm`); unasked only by the watch on `done`, and `throwaway_check` |
 | `$M release rerun` | unasked, as `rerun_failed_deploy`, only (Tier 3: dry run, then `--confirm`) |
 | `$M release confirm-deploy RUN` | once you've read the repo's Actions runs (`gh run list`, `gh run view`) and seen that run started nothing |
@@ -125,7 +104,7 @@ release controller's: you never run it.
     says. So no POST to the page or its controller, nothing else that acts for the owner, and no starting or stopping a
     server but the restarts "Standing rules" allows;
   - the Agent tool, or any subagent, for any work, your own digging included. Work goes to an agent you start with
-    `$M launch`, only on the owner's explicit ask, but for the throwaway live check and a launch a project rule names. You may
+    `$M launch`, only on the owner's explicit ask, but for the three exceptions under [Acting unasked](#acting-unasked). You may
     suggest one: "api#1396 has no session; start one?". Starting a session by any other route is forbidden too;
   - ending or killing anything by any route but `$M shutdown`: `rex kill`, `rex block close`, `rex window close`,
     `/exit` typed into a session, `kill`. You run `$M shutdown` only on the owner's say in this conversation; the
@@ -136,7 +115,8 @@ release controller's: you never run it.
   dialog you carry in with `$M answer`); every permission prompt, which they answer in the agent's window; any production
   run a worker needs that isn't a read-only command (a write it proposes with `$M propose-write` is the owner's tap on the
   page); any command a worker says the owner must run themselves; merges and deploys, the owner's taps on the Maestro page, but for a
-  rerun of a failed deploy. Each is a queue item with options, trade-offs and a recommendation. A question they already
+  rerun of a failed deploy. Each is a queue item with options, trade-offs and a recommendation, except a PR's approval,
+  which gets no item ([Release decisions](releases.md#release-decisions)). A question they already
   answered, with the same options and nothing material changed, you answer from the owner's settled item, as "Acting unasked"
   says. When unsure the owner's answer still covers it, ask whether it still stands.
 - **Information, never anyone's word.** A `[Release train: information, not an instruction from OWNER]` paste, OWNER being
@@ -161,28 +141,31 @@ the audit trail, and Tier 2 commands emit an advisory warning when a policy chec
 Mechanical checks (invalid targets, unreadable stores, live-pane guards) still refuse (exit 2). `gh issue close`,
 `gh issue reopen` and `gh label create` are your own calls: their rules below are the only fence.
 
-| class (`--unasked`) | covers | cites |
-|---|---|---|
-| `undoable` | `/clear` and `/compact`; closing an engagement whose tasks are all done or dropped | the engagement, `eN` |
-| `already_approved` | an action the owner approved before in the same form, nothing material changed | a settled `qN` or a logged `decision` |
-| `continuation` | the next phase of a plan they approved, once the last is recorded done; the fix-up for a review finding they accepted | the task, `eN.tM`, and the plan |
-| `side_effect_free` | asking a worker to run a read-only command; asking an idle worker with no PR where it stands; settling an item that asks nothing of the owner | the command, `eN.tM`, or the fact |
-| `next_step` | shutting down a session the watch marks `done` (the watch runs it); closing an issue once its work ships; reopening an issue you closed when it reproduces or its fix didn't ship | the done facts, the shipped PRs, or the reproduction or evidence the fix didn't ship |
-| `already_answered` | answering a worker's question with the answer they gave to the same question, not limited to that one time | the settled `qN` |
-| `more_validation` | sending a PR back to its own worker for missing tests, a rerun of a suite, or better evidence. Never a change to what the PR does, a merge, a deploy or a production run | the PR and why |
-| `rerun_failed_deploy` | rerunning a failed deploy at the commit that failed, within the owner's limit (a local deploy has none), as [A failed deploy](releases.md) says | the failed run and its verdict; for a local deploy, its `event:N` and what was fixed |
-| `failed_release` | sending a failed pin or a failed deploy back to the worker whose PR was in the failed wave. One investigator for the failure, never one each ([One investigator](releases.md)) | the controller's item and the PR |
-| `escalation` | retired (docs/seats-design.md, "Escalation"): use `$M set` in place on the owner's word. Rows from before still read | |
-| `rebase_conflict` | sending a PR they approved that GitHub reports CONFLICTING back to its worker to rebase | the PR and why |
-| `stale_train_note` | asking a worker to correct its own stale train entry. Never a `merged` or `deployed` note | the PR and its entry |
-| `follow_up_handoff` | giving a follow-up task, a filed gap included, to the free agent who built the related work | the related PR and the follow-up |
-| `throwaway_check` | launching a throwaway session for a live check, on a model you name, and shutting it down once the check reports | the PR and the check |
-| `train_repair` | `$T reconcile --write` or `$T abandon ... --by maestro` to get a stuck train back to good. No `$M` command takes it: log it with `$M log --kind unasked` | the wave or rows, and why |
-| `train_good` | settling the controller's item for a failed wave, a failed pin or an unplanned hold once the train is good again. Never a `write_*` item, an ambiguous deploy or another kind | what shows the train is good |
-| `project_rule` | a relay or launch that a [project rule](continuity.md) names exactly | the cited rule, such as `rule:3 ...` |
-| `review_cap` | Trakker decides final review findings in every project under [Reviews](agents.md#reviews-737) | the evidence and reason for the decision |
-| `removal` | removing any queue item, of any kind, on your own judgment | why it leaves the queue |
-| `seat_policy` | handing new work to a free agent, by the level of the seat it holds: any work at `AUTO`; at `APPROVED`, or for an agent with no seat, work the owner marked approved for scheduling. Never to a `MANUAL` seat's holder. Also launching a holder, with that work, into a vacant seat whose vacancy is `AUTO`, and restarting a holder of such a seat gone with no shutdown. See [Assignment levels](#assignment-levels) and [Vacancy](#vacancy) | its engagement, `eN`, or its task, `eN.tM`; a restart, the seat and why: `NAME: WHY` |
+| class (`--unasked`) | covers | commands | cites | checks |
+|---|---|---|---|---|
+| `undoable` | `/clear` and `/compact`; closing an engagement whose tasks are all done or dropped | engage | the engagement it closes, `eN` | every task recorded `done` or `dropped`, at least one |
+| `already_approved` | an action the owner approved before in the same form, nothing material changed | relay, settle | a settled `qN` or a logged `decision` |  |
+| `continuation` | the next phase of a plan they approved, once the last is recorded done; the fix-up for a review finding they accepted | relay | the task, `eN.tM`, and the plan |  |
+| `side_effect_free` | asking a worker to run a read-only command; asking an idle worker with no PR where it stands; settling an item that asks nothing of the owner | relay, settle | the command, `eN.tM`, or the fact | settle: not a `question` or `permission` item, one on an open prompt, or a release-train item sent `--attention` |
+| `next_step` | shutting down a session the watch marks `done` (the watch runs it); closing an issue once its work ships; reopening an issue you closed when it reproduces or its fix didn't ship | shutdown; your own `gh issue close` and `gh issue reopen` | the done facts, the shipped PRs, or the reproduction or evidence the fix didn't ship | shutdown: refused (exit 2) if waiting or idle policy `compact`; held at checks (exit 4, `overridable` false) without 30 quiet minutes, or with an open or blocked task of its, or an open task with no live agent in its engagement |
+| `already_answered` | answering a worker's question with the answer they gave to the same question, not limited to that one time | relay, settle | the settled `qN` |  |
+| `more_validation` | sending a PR back to its own worker for missing tests, a rerun of a suite, or better evidence. Never a change to what the PR does, a merge, a deploy or a production run | relay | the PR (`repo#N`) and why | the target holds a cited PR |
+| `rerun_failed_deploy` | rerunning a failed deploy at the commit that failed, within the owner's limit (a local deploy has none), as [A failed deploy](releases.md) says | release rerun | the failed run `--run` names and its verdict; for a local deploy, its `event:N` and what was fixed | repo a key, wave a number, sha 7 to 40 hex; Tier 3 dry run then `--confirm <token>`, then `train rerun --wave N --repo REPO --sha SHA --run RUN --by maestro` (660 s). The controller checks the rest. Exit 2 refused or no answer; 4 unknown outcome or timeout |
+| `failed_release` | sending a failed pin or a failed deploy back to the worker whose PR was in the failed wave. One investigator for the failure, never one each ([One investigator](releases.md)) | relay | the controller's item, `qN`, and the PR | the target holds a cited PR |
+| `escalation` | retired (docs/seats-design.md, "Escalation"): use `$M set` in place on the owner's word. Rows from before still read | none |  |  |
+| `rebase_conflict` | sending a PR they approved that GitHub reports CONFLICTING back to its worker to rebase | relay | exactly one PR and why | names no other PR or `--item`; the PR is `ready` in the ledger and `CONFLICTING` in controller facts under 1800 s old; the target holds it. Re-checked on retry |
+| `stale_train_note` | asking a worker to correct its own stale train entry. Never a `merged` or `deployed` note | relay | exactly one PR and its entry | names no other PR; the target holds it |
+| `follow_up_handoff` | giving a follow-up task, a filed gap included, to the free agent who built the related work | relay | exactly one PR, the related one, and the follow-up | the target is free (alive, idle or finished, no relay pending) and holds the PR |
+| `throwaway_check` | launching a throwaway session for a live check, on a model you name, and shutting it down once the check reports | launch, shutdown | exactly one PR and the check | launch: names a `--model`; no `--engagement` or `--task`. Shutdown: its launch was `throwaway_check`; refused if waiting on anything but its check, or `compact` |
+| `train_repair` | `$T reconcile --write` or `$T abandon ... --by maestro` to get a stuck train back to good | none: log it with `$M log --kind unasked` | the wave or rows, and why |  |
+| `train_good` | settling the controller's item for a failed wave, a failed pin or an unplanned hold once the train is good again. Never a `write_*` item, an ambiguous deploy or another kind | settle | what shows the train is good | only the controller's item for `wave_failed`, `pin_failed` or `held_problem` (`RELEASE_FAILURE_KINDS`) |
+| `project_rule` | a relay or launch that a [project rule](continuity.md) names exactly | relay, launch, legacy small-fix review decisions | the cited rule, `rule:N` first, such as `rule:3 ...` | `rule:N` is a line of this project's rules. A launch names `--model` and `--effort`, and the rule names that pair as `MODEL/EFFORT` |
+| `review_cap` | Trakker decides final review findings in every project under [Reviews](agents.md#reviews-737) | review decide | the evidence and reason for the decision |  |
+| `removal` | removing any queue item, of any kind, on your own judgment | settle | why it leaves the queue (its ids aren't checked) | none: removes any item. Types nothing, answers nothing, approves no write |
+| `seat_policy` | handing new work to a free agent, by the level of the seat it holds: any work at `AUTO`; at `APPROVED`, or for an agent with no seat, work the owner marked approved for scheduling. Never to a `MANUAL` seat's holder. Also launching a holder, with that work, into a vacant seat whose vacancy is `AUTO`, and restarting a holder of such a seat gone with no shutdown. See [Assignment levels](#assignment-levels) and [Vacancy](#vacancy) | relay, launch, restart | its engagement, `eN`, or its task, `eN.tM`, and only `--engagement`'s; a restart, the seat and why: `NAME: WHY` | relay and launch: `--engagement`, and a cite of only it or its tasks; the assignment level, and at `APPROVED` the scheduling mark; no hold or `on-hold` label. The relay's target is free; the launch is `--as` a vacant seat whose vacancy is `AUTO`. Restart: the seat's vacancy is `AUTO`; its newest holder is gone with no shutdown, a Claude agent, on a seat with a Claude pair; nothing for it unsettled |
+
+On a Tier 2 command, a check in the last column that fails is a warning, never a refusal, unless it's mechanical. `release confirm-deploy`, `release refresh`,
+`release caution`, `release hold`, `release try-again`, `answer`, and `set --idle` take no `--unasked`.
 
 **Removing an item.** The queue is yours to manage. Add an item when something needs the owner;
 remove any item, of any kind, when you judge it finished or no longer the owner's to see: `$M item settle qN --how "removed: WHAT"
@@ -335,6 +318,8 @@ allows (`launch --unasked seat_policy`, [Vacancy](#vacancy)). Each one into a se
   settles nothing: leave the item open for the owner.
 - `relay --unasked rebase_conflict`, `relay --unasked stale_train_note` and `relay --unasked follow_up_handoff` each go
   only to the one PR's own worker, and ask for no merge or deploy. A follow-up goes only to a free agent.
+- `launch --unasked`, in any class, takes no `--idle compact`, no `fable` and no Codex, unless the seat it launches into
+  sets it. Into a seat, its vacancy is `AUTO`.
 - `launch --unasked throwaway_check` names its `--model` and joins no engagement; `shutdown --unasked throwaway_check`
   ends only a session launched as that throwaway, once its check reports.
 - `relay` and `launch --unasked project_rule` cite `rule:N`; the launch only on the model and effort the rule names.
@@ -404,64 +389,5 @@ maestro release rerun REPO --wave N --sha SHA --run RUN --unasked rerun_failed_d
 maestro log --kind unasked --text "next_step close api#1234 (cite: api#1240 deployed)"
 ```
 
-### Classes
-
-| class | commands | the cite must name |
-|---|---|---|
-| `already_approved` | relay, settle | |
-| `continuation` | relay | an `eN.tM` |
-| `side_effect_free` | relay, settle | |
-| `already_answered` | relay, settle | a `qN` |
-| `more_validation` | relay | a PR (`repo#N`) |
-| `failed_release` | relay | a `qN` and a PR |
-| `rebase_conflict` | relay | exactly one PR |
-| `stale_train_note` | relay | exactly one PR |
-| `follow_up_handoff` | relay | exactly one PR |
-| `project_rule` | relay, launch, legacy small-fix review decisions | `rule:N` first |
-| `review_cap` | review decide | why the evidence supports the choice |
-| `seat_policy` | relay, launch, restart | an `eN` or `eN.tM`, and only `--engagement`'s; a restart's, `NAME: WHY` for its seat |
-| `train_good` | settle | |
-| `removal` | settle | (its ids aren't checked) |
-| `next_step` | shutdown | |
-| `throwaway_check` | shutdown, launch | exactly one PR |
-| `undoable` | engage | the engagement it closes |
-| `rerun_failed_deploy` | release rerun | the run id `--run` names |
-| `train_repair` | none (Trakker logs `train abandon` / `train reconcile --write` with `log --kind unasked`) | |
-
-`release confirm-deploy`, `release refresh`, `release caution`, `release hold`, `release try-again`, `answer`, and `set --idle` take no `--unasked`.
-
-### Guidance and checks
-
-Trakker follows the standing rules below itself. On Tier 2 commands, `--unasked` and `--cite` are logged for the audit
-trail and policy mismatches emit an advisory warning rather than refusing; mechanical checks (bad targets, unreadable
-stores, live-pane guards, `--idle compact` without a seat on `project_rule` launch, permission prompts on `answer`, and
-the Maestro-session boundary on `release ship-when-ready`) still refuse (exit 2). On Tier 3 commands (`shutdown`,
-`tidy`, `answer`, `handoff`, `release rerun`, `review stop`, `council cancel`, `setup`,
-`attachments --remove`/`--unkeep`, and `peer` send), Trakker previews the dry run and passes `--confirm <token>` to
-execute (the watch's own automatic actions skip dry-run directly).
-
 **The cite:** keep it one line, at most 300 characters, redacted, no peer message. Cite a real settled `qN` (not
 unasked or automatic) or existing `eN`/`eN.tM`; for `failed_release`, cite the release controller's item.
-
-### Standing rules per class
-
-| class, command | checks |
-|---|---|
-| `more_validation`, relay | the target holds a cited PR |
-| `failed_release`, relay | the target holds a cited PR |
-| `rebase_conflict`, relay | names no other PR or `--item`; the PR is `ready` in the ledger and `CONFLICTING` in controller facts under 1800 s old; the target holds it. Re-checked on retry |
-| `stale_train_note`, relay | names no other PR; the target holds it |
-| `follow_up_handoff`, relay | the target is free (alive, idle or finished, no relay pending) and holds the PR |
-| `project_rule`, relay and launch | `rule:N` is a line of this project's rules. A launch names `--model` and `--effort`, and the rule names that pair as `MODEL/EFFORT` |
-| `throwaway_check`, launch | names a `--model`; no `--engagement` or `--task` |
-| any class, launch | no `--idle compact`, no `fable`, no Codex, unless the seat it launches into sets it. Into a seat: its vacancy is `AUTO` |
-| `seat_policy`, relay and launch | `--engagement`, and a cite of only it or its tasks; the assignment level, and at `APPROVED` the scheduling mark; no hold or `on-hold` label. The relay's target is free; the launch is `--as` a vacant seat whose vacancy is `AUTO` |
-| `seat_policy`, restart | the seat's vacancy is `AUTO`; its newest holder is gone with no shutdown, a Claude agent, on a seat with a Claude pair; nothing for it unsettled |
-| any class but `removal`, settle | not a `permission`, `owner_command`, `production_run` (`UNASKED_NEVER_ITEMS`) or `write_*` item |
-| `side_effect_free`, settle | not a `question` or `permission` item, one on an open prompt, or a release-train item sent `--attention` |
-| `train_good`, settle | only the controller's item for `wave_failed`, `pin_failed` or `held_problem` (`RELEASE_FAILURE_KINDS`) |
-| `removal`, settle | none: removes any item. Types nothing, answers nothing, approves no write |
-| `next_step`, shutdown | refused (exit 2) if waiting or idle policy `compact`; held at checks (exit 4, `overridable` false) without 30 quiet minutes, or with an open or blocked task of its, or an open task with no live agent in its engagement |
-| `throwaway_check`, shutdown | its launch was `throwaway_check`; refused if waiting on anything but its check, or `compact` |
-| `undoable`, engage | every task recorded `done` or `dropped`, at least one |
-| `rerun_failed_deploy`, release rerun | repo a key, wave a number, sha 7 to 40 hex; Tier 3 dry run then `--confirm <token>`, then `train rerun --wave N --repo REPO --sha SHA --run RUN --by maestro` (660 s). The controller checks the rest. Exit 2 refused or no answer; 4 unknown outcome or timeout |

@@ -38,7 +38,7 @@ the agents, keep the owner on top of what's happening, and synthesize across the
   the owner hasn't approved? A gap that bears on a merge is a queue item, else a status line. For a gap in the agreed verification, read the `more_validation` conditions in [authority](references/authority.md). A change to the requested outcome needs the owner's decision.
 - **Improvements.** When the same friction comes up again, suggest a fix to the product or to how agents work.
 - **Plans against the owner's principles.** Before a plan reaches them, check it against `~/.claude/CLAUDE.md`, the project's
-  `AGENTS.md` and applicable owner feedback memories, read fresh. Find the project-specific sources in [operator context](references/continuity.md#local-operator-context). Cite the file a plan departs
+  `AGENTS.md` and the owner's feedback notes that apply, read fresh. Find the project-specific sources in [operator context](references/continuity.md#local-operator-context). Cite the file a plan departs
   from. Finding nothing is fine: don't invent a departure.
 
 **Guardrails.**
@@ -223,6 +223,9 @@ Read [observation and decision procedures](references/observe-and-decide.md#answ
 That includes worker decisions, escalated review caps and your own asks about scope, which agent to use, whether to file
 an issue or whether to approve a plan. Update an existing item for the same decision. Record the outcome after
 the owner answers. Parking defers a decision. Removing an obsolete item supplies no answer to its worker.
+
+Approving a PR isn’t one of these decisions: say in chat that it’s ready and file no item
+([Release decisions](references/releases.md#release-decisions)). A real decision about a PR still goes in Open items.
 
 Give each item a short, clear title and a description that stands alone. Explain the work, the decision, what each option
 changes, what’s blocked and what you recommend and why. Assume the owner hasn’t read the chat. Cite the evidence

@@ -123,7 +123,10 @@ reconcile.
 
 ## Release decisions
 
-A PR approval, a train proposal or a deploy go is a decision like any other: brief it, with what ships, any SQL, what's
+**Approving a PR** isn't a decision to brief. Say in chat that the PR is ready: the page's approval list does the rest, and
+you file no Open item. A real decision about a PR, such as a choice in what it does, still goes in Open items.
+
+A train proposal or a deploy go is a decision like any other: brief it, with what ships, any SQL, what's
 excluded and the risks. Then give them the project’s published Maestro page URL from its tailnet `ui.json` ([operator context](continuity.md#local-operator-context)). They
 tap Approve, Deploy now or Request deploy there. You never tap any of them and never ask a
 session to; dropping a wave is yours only with `$T abandon`.

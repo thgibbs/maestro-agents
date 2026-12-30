@@ -57,7 +57,7 @@ showing what came at TIME" (a brief drop or server restart that reconnects withi
 | part | source |
 |---|---|
 | Top bar label | `data.maestro_alerts`: shown only when Maestro needs the owner. Its roster `state` blocked (with `blocked_prompt.show`), dead or unknown (with `state_words`), Maestro's session not found, or this page's own refresh failing (the error, and how old the data shown is). Any other state shows no label |
-| UTC clock (top bar, beside Stats) | the viewer's device clock, shown in UTC as "15:51 UTC" and redrawn on the page's 5 s tick. The top bar shows no agent count and no need-you count: the agents' red badges carry the latter (the server still sends `top.agents` and `top.need_you`; the page doesn't show them) |
+| UTC clock (top bar, beside Stats) | the viewer's device clock, shown in UTC as "15:51 UTC" and redrawn on the page's 5 s tick. The top bar shows no agent count and no need-you count: the agents' red badges carry the latter, and the marker (below) says what's new (the server still sends `top.agents` and `top.need_you`; the page doesn't show them) |
 | Request deploy (top bar) | the controller's `request` (The release train, below) |
 | Live line | `status --json` `live`, as `top.live` in `/api/state`, under the top bar (The live line, below). Hidden when it's null |
 | Release train icon and strip | the controller's `train`: a train icon in the top bar while a train is active, merged work is stranded or a train note waits; a tap shows or hides the strip under the live line (The release train, below) |
@@ -359,7 +359,7 @@ writes are not shown. A write goes to the listed agent whose `session_id` is the
 (never by `proposer`, a display name two agents can share); a listed agent is any roster row, dead or finished too, as
 for Orphaned PRs. A write no listed agent proposed (its proposer has ended, or a project tool such as an SRE watcher
 proposed it), and every write while the roster hasn't loaded, goes under "Other open items", which the page adds to the
-list itself when the server sent none. Each proposed write counts toward its row's red badge (and so the hamburger's).
+list itself when the server sent none. Each proposed write counts toward its row's red badge, and toward the top bar's marker until Approvals shows it.
 The entry has no Approve or Reject. On a proposal, View opens the write's
 overlay, built like the PR description's (a close X top right; Escape or a click on the backdrop closes it too), which
 shows the reason, the folder it runs from, and then, byte for byte in a `<pre>`, the command and every sealed and bound
@@ -469,6 +469,19 @@ with each `boot` and moves whenever an entry changes. Every storage call is in t
 lives in the tab's memory. Without `IntersectionObserver` nothing is marked seen, and the count and click still work.
 Only fields the chat entries already carry (`id`, `kind`, `push`, `at`, `text`) are used.
 
+## The top bar's marker
+
+One marker says how many things that need the owner are new to this browser (#1655): a red count on the hamburger at 600 px
+and narrower, an amber dot on the conductor image above that, with "N new" in that button's label. `topMarker.ts` counts
+each open item, proposed write and approvable PR, and each command, run and permission, until it has been on screen:
+
+- an open item in the Open items list, or opened on its own (on a phone, in its agent's view too);
+- a write or a PR on the Approvals page;
+- a command, a run or a permission, which the Open items list leaves out, in its agent's view.
+
+A new revision of an item, or new commits on a PR, are new again. The marks are in `localStorage`, per project. The
+counts in the lists ("Open items (2)", "Approvals (1)", each agent's badge) don't clear: they show everything outstanding.
+
 ## On a phone
 
 At 600 px and narrower the page is the conversation with Maestro alone. The top bar keeps Request deploy (top left),
@@ -479,8 +492,8 @@ the conversation, whole, when tapped open. Open, it scrolls inside a third of th
 260 px (the page scrolls beyond that). With the keyboard up the box wins (#176): `app.js` pins the page to
 `window.visualViewport` (the class `vv` and `--vvh`/`--vvtop` on the html element, re-read on its `resize` and `scroll`),
 so the strip's third and the conversation's log shrink with the visible height and the box stays above the keyboard and its
-AutoFill bar, a log at its newest message staying there; not under pinch zoom or without `visualViewport`. A hamburger (top right) opens the agents list as a drawer from the right. Its red badge is the sum of the list's
-badges (Orphaned PRs and Other open items included), hidden at 0. A tap on a row opens that agent's pane as a
+AutoFill bar, a log at its newest message staying there; not under pinch zoom or without `visualViewport`. A hamburger (top right) opens the lists as a drawer from the right. Its red badge is the top bar's marker (above),
+and the conductor image has none. A tap on a row opens that agent's pane as a
 full-screen overlay; "‹ Agents" goes back to the list and × to the conversation, and Esc closes the overlay, then the
 drawer. Only a tap opens the overlay: the selection restored from storage, or the first row by default, doesn't. The
 overlay closes when its agent leaves the list, so a poll never puts another agent's buttons under the owner's finger.

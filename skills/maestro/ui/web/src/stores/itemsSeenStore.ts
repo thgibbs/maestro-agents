@@ -1,7 +1,9 @@
 import type { OpenItem } from "../types/api.ts";
 
-/** Per-page, per-project marks for open items already shown in the Open items list (#1248). */
+/** Per-page, per-project marks for the open items (#1248) and approvals (#1655) this browser has already shown. */
 export const ITEMS_SEEN_PREFIX = "maestro-ui-items-seen:";
+/** The newest marks kept: far more than wait at once, so only long settled ones drop out. */
+export const ITEMS_SEEN_MAX = 500;
 
 export interface ItemsSeenStorage {
   getItem(key: string): string | null;
@@ -33,11 +35,11 @@ export function createItemsSeenStore(storage: () => ItemsSeenStorage | null) {
     return seen;
   }
 
-  /** The list shows exactly these items now: they are the seen set, and items no longer open drop out. */
+  /** These are on screen now. Older marks stay, so what leaves a list and comes back unchanged isn't new. */
   function mark(scope: string, keys: readonly string[]): void {
     const seen = read(scope);
-    if (keys.length === seen.size && keys.every((key) => seen.has(key))) return;
-    const next = new Set(keys);
+    if (keys.every((key) => seen.has(key))) return;
+    const next = new Set([...new Set([...keys, ...seen])].slice(0, ITEMS_SEEN_MAX));
     cache.set(scope, next);
     try {
       storage()?.setItem(ITEMS_SEEN_PREFIX + scope, JSON.stringify([...next]));

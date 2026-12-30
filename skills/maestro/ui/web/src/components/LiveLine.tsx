@@ -3,6 +3,7 @@ import { liveFetch as formatLiveFetch } from "../lib/format.ts";
 import type { LiveEntry, LiveView } from "../types/api.ts";
 import { useAppStores } from "./AppContext.tsx";
 import { ForwarderBanner } from "./ForwarderBanner.tsx";
+import { NEW_VERSION, SelfUpdateBanner, SelfUpdateOffer } from "./SelfUpdate.tsx";
 import { TopBar } from "./TopBar.tsx";
 import { TrakkerRestartBanner } from "./TrakkerRestartBanner.tsx";
 
@@ -142,7 +143,10 @@ export function LiveHeader() {
       (updateEntries.length ? ": " + liveNames(updateEntries, liveUpdate.behind) : "")
     : null;
 
-  const behind = liveUpdate
+  const own = stream.state?.self_update ?? null; // #1650: here `maestro update` moves the checkout
+  const behind = own
+    ? model !== null && model.behind > 0 && own.run?.state !== "running"
+    : liveUpdate
     ? liveUpdate.ahead === 0
     : model !== null && stream.state?.top?.live?.state === "behind";
   const [shown, setShown] = useState(false);
@@ -157,7 +161,7 @@ export function LiveHeader() {
     }
     setShown(!shown);
   }
-  const summaryWords = updateWords ?? model?.words ?? "";
+  const summaryWords = own ? NEW_VERSION : (updateWords ?? model?.words ?? "");
   const summaryTitle = model
     ? summaryWords + " · " + model.fetchWords
     : summaryWords;
@@ -355,7 +359,8 @@ export function LiveHeader() {
       </TopBar>
       <ForwarderBanner />
       <TrakkerRestartBanner />
-      {banner}
+      <SelfUpdateBanner />
+      {own ? behind && shown ? <SelfUpdateOffer canUpdate={own.can_update} /> : null : banner}
     </>
   );
 }

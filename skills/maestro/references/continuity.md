@@ -326,4 +326,4 @@ Saves Trakker's working context so it can be cleared (#181).
 
 ## Local operator context
 
-Read `AGENTS.md` in the project's main checkout and the owner’s feedback files, `feedback-*.md`, in the `memory` folder Claude Code keeps for that checkout under `~/.claude/projects/`. The owner gives times in their own time zone: go by what those files say it is, else this machine's. The queue stores deadlines in UTC. For the release page address, read the active project’s `ui.json` beside the queue. A tailnet instance records its published address in `url`.
+Read `AGENTS.md` in the project's main checkout and the owner’s notes in the `memory` folder Claude Code keeps for that checkout under `~/.claude/projects/`: `MEMORY.md` lists them, one file each, and the owner’s feedback is the ones with `type: feedback`. The owner gives times in their own time zone: go by what those notes say it is, else this machine's. The queue stores deadlines in UTC. For the release page address, read the active project’s `ui.json` beside the queue. A tailnet instance records its published address in `url`.

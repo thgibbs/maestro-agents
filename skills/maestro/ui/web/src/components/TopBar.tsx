@@ -5,9 +5,10 @@ import { listRows as projectListRows, needsYou as projectNeedsYou } from "../lib
 import { formatStreamDown, NO_EVENT_SOURCE_TEXT } from "../stores/streamStore.ts";
 import { isControllerLoading } from "./ApprovalsList.tsx";
 import { useAppStores } from "./AppContext.tsx";
-import { useBoard, useUnseen } from "./OpenItems.tsx";
+import { useBoard } from "./OpenItems.tsx";
 import { BrandMenu } from "./BrandMenu.tsx";
 import { RunIcon } from "./RunStrip.tsx";
+import { useNewCount } from "./topMarker.ts";
 import { TrainIcon } from "./TrainStrip.tsx";
 
 export function TopBar({ children }: { readonly children?: ReactNode }) {
@@ -57,22 +58,22 @@ export function TopBar({ children }: { readonly children?: ReactNode }) {
   const ctlWhy = ctl.mount === null || ctl.controller.ok ? null : ctl.controller.why;
   const trainProblem = ctlWhy !== null && !isControllerLoading(ctlWhy) ? ctlWhy : null;
 
-  let menuBadgeCount = 0;
+  let needsYou = 0;
   if (state) {
     const rows = projectListRows(state, ctl.controller, ctl.writesRead);
     for (const row of rows) {
-      menuBadgeCount += projectNeedsYou(row, state, ctl.writesRead);
+      needsYou += projectNeedsYou(row, state, ctl.writesRead);
     }
   }
 
   const hasItems = state?.open_items !== undefined;
-  const { label: itemsLabel } = useBoard(state);
-  const { unseen } = useUnseen(state);
+  const { label: itemsLabel, rows: openRows } = useBoard(state);
+  const newCount = useNewCount(state, openRows, ctl);
   const menuLabel = hasItems ? "Lists · " + itemsLabel : ui.pane === "initiatives" ? "Initiatives" : "Agents";
-  const showMenuBadge = !ui.isPhone && menuBadgeCount > 0;
+  const showMenuBadge = ui.isPhone && newCount > 0;
   return (
     <header className="top">
-      <BrandMenu needsYou={menuBadgeCount} unseen={hasItems ? unseen : 0} />
+      <BrandMenu needsYou={needsYou} unseen={ui.isPhone ? 0 : newCount} />
       <span id="utcclock" className="m">
         {utcClock()}
       </span>
@@ -109,14 +110,14 @@ export function TopBar({ children }: { readonly children?: ReactNode }) {
         className="menu"
         type="button"
         hidden={ui.view === "stats"}
-        aria-label={menuLabel + (showMenuBadge ? ", " + menuBadgeCount + " need you" : "")}
+        aria-label={menuLabel + (showMenuBadge ? ", " + newCount + " new" : "")}
         aria-controls="drawer"
         aria-expanded={ui.drawer ? "true" : "false"}
         onClick={() => uiStore.toggleDrawer()}
       >
         <span className="burger" aria-hidden="true" />
         <span id="menubadge" className="badge" hidden={!showMenuBadge}>
-          {showMenuBadge ? String(menuBadgeCount) : ""}
+          {showMenuBadge ? String(newCount) : ""}
         </span>
       </button>
       <div className="top-status">

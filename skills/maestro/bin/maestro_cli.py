@@ -15468,7 +15468,7 @@ def read_relay_history(consume):
             if not rows:
                 break
             entries = []
-            for after, data in rows:
+            for after, data in rows:  # noqa: B007  (the next page starts after it)
                 relay = watch_database.decode_record(data)
                 rivals = {}
                 if relay["via"] == "message" and not relay.get("msg_id"):
@@ -26734,7 +26734,8 @@ def done_sessions(report, queue, chain, own_ids, ledger=None, waiting=None, term
 # agent, over COMPACT_MIN_TOKENS.
 #
 # One writer, run_rex_tidy_write, and its own allowlist, REX_TIDY_PATTERNS. The guard reads everything fresh and holds before
-# typing on any miss. After typing it never retries and never clears the box: what's there is for the owner to see.
+# typing on any miss. After typing it never types again, and it clears the box only of its own exact command, in a session
+# that hasn't changed (tidy_clear_typed). Anything else there is for the owner to see.
 #
 # Seen live on Claude Code 2.1.322 (README, "What the evidence showed"): a bare /clear or /compact, typed, opens the slash
 # menu with itself highlighted, so Enter takes the highlighted row. After /clear the process, its pid, procStart and name
@@ -26933,9 +26934,10 @@ def run_rex_tidy_write(argv, mode, *, target, own_rex=None, deadline=None, mark=
                                    expected_codex_thread=expected_thread)
         if tidy_late(problem, deadline) == TIDY_OUT_OF_TIME:
             raise RexRefused(TIDY_OUT_OF_TIME)
-        problem = problem or tidy_box_problem(box, tidy_command(mode, agent))
-        if problem:
-            raise RexRefused(f"no Enter: {problem}")
+        command = tidy_command(mode, agent)
+        problem = problem or tidy_box_problem(box, command)
+        if problem and not (argv[-1] == "ctrl+u" and box and tidy_menu_missing(box, command)):  # Ctrl-U picks no menu row
+            raise RexRefused(f"no {'Ctrl-U' if argv[-1] == 'ctrl+u' else 'Enter'}: {problem}")
         if mark is not None:
             # The very last read before Enter (Codex round 6): a turn that finished while the queue's lock was being taken
             # moves the transcript. Its size and inode only, so it costs nothing of the budget.
@@ -26971,6 +26973,11 @@ def tidy_box_problem(box, command):
     if kind == GEMINI.KIND:
         return GEMINI.tidy_box_problem(box, command)
     return CODEX.tidy_box_problem(box, command) if kind == CODEX.KIND else CLAUDE.tidy_box_problem(box, command)
+
+
+def tidy_menu_missing(box, command):
+    """#1642: only Claude's menu, the one seen missing."""
+    return handled_kind(box, CLAUDE, CODEX, GEMINI) == CLAUDE.KIND and CLAUDE.menu_missing(box, command)
 
 
 def footer_shells(box):
@@ -27193,12 +27200,12 @@ def tidy_held_refused(record):
     return False
 
 
-TIDY_CLEARED_RETRY_SECONDS = 10 * 60  # #726, #1196: wait before retrying a slow queue
+TIDY_CLEARED_RETRY_SECONDS = 10 * 60  # #726, #1196, #1642: wait before retrying a slow queue or a missing menu
 TIDY_SLOW_QUEUE = "the queue left too little time for the checks before Enter"
 
 
 def tidy_queue_hold(record):
-    """The screen reads ready even when the queue was too slow, before typing or after clearing."""
+    """The screen reads ready even when the queue was too slow, before typing or after clearing, or no menu came (#1642)."""
     held = record["held"] or {}
     return record["state"] == "held" and (held.get("stage") == "cleared" or (
         held.get("stage") == "before_typing" and held.get("reason") == TIDY_SLOW_QUEUE))
@@ -27940,7 +27947,8 @@ def tidy_board(queue, report, ledger):
 def tidy_guard(tidy_id, mode, session, own_rex, observe, expect_idle=None, owner_asked=False, cause=None, *,
                watch=False, operational=False):
     """The checks, step by step, every read fresh, then the typing. The caller holds the target's lock. Any miss before
-    typing holds with nothing typed; after typing it holds with the command left in the box, never cleared or retried.
+    typing holds with nothing typed; after typing it holds with the command left in the box, but for tidy_clear_typed's two
+    cases: no time for the checks before Enter (#726), or no menu over the command (#1642).
     Returns the outcome. cause is a worker tidy's: after Maestro's own /clear of a Codex session, the box it types into
     is the new thread's, whose footer names none (PR 6b)."""
     agent = handled_kind(session, CLAUDE, CODEX, GEMINI)
@@ -28060,6 +28068,18 @@ def tidy_guard(tidy_id, mode, session, own_rex, observe, expect_idle=None, owner
         if not problem:
             break
     after = {"box": box["shown"] if box else None, "menu": menu_block(box) if box else None}
+    if problem and mode != "worker" and box and tidy_menu_missing(box, command):
+        # #1642: why no menu showed isn't known, so the hold keeps what the screen did show.
+        after["screen"] = {"above": clean_lines(box["above"]), "below": clean_lines(box["below"]),
+                           "columns": box["columns"], "rows": box["rows"]}
+        try:  # as before Enter: read_snapshot, not read_queue, shows the rows recorded since the checks
+            now = load_queue() if read_snapshot is None else store_read(read_snapshot)
+            moved = rows_moved(checked, session_rows(now, fresh, tidy_id))
+        except QueueRefused as refusal:
+            moved = str(refusal)
+        if moved:
+            return hold("after_typing", f"{problem}, and it changed since ({moved}), so {command} was left in the box", after)
+        return tidy_clear_typed(hold, block, mode, fresh, own_rex, command, after, agent, sid, nameless, mark, problem)
     if problem:
         return hold("after_typing", problem, after)
     status, problem = block_status(block, fresh["pid"], agent=agent)
@@ -28566,7 +28586,7 @@ def tidy_app_server(tidy_id, mode, fresh, mark, checked, phase, facts, hold, *, 
 
 
 def tidy_clear_typed(hold, block, mode, fresh, own_rex, command, after, agent, sid, nameless, mark, reason):
-    """#726: Ctrl-U for what a held tidy typed, then the box read again. Only while the session is still idle or done, its
+    """#726, #1642: Ctrl-U for what a held tidy typed, then the box read again. Only while the session is still idle or done, its
     identity and transcript mark as they were: else the hold stays after typing and nothing is pressed. Read empty after,
     the hold is stage cleared: nothing left in the box, so nothing waits on the owner. Anything else, or a write that
     didn't go, holds after typing as ever."""
@@ -67242,7 +67262,7 @@ def build_token_metadata(queue, clears, session_names, stored_sessions=None, liv
                 pkey = process_key(proc.get("pid"), proc.get("proc_start"))
                 if pkey and sid:
                     proc_sessions.setdefault(pkey, []).append((ag.get("assigned_at") or eng.get("created_at") or "", sid))
-    for pkey, seq in proc_sessions.items():
+    for seq in proc_sessions.values():
         ordered = []
         seen_s = set()
         for at, sid in sorted(seq, key=lambda x: x[0] or ""):
@@ -68752,7 +68772,7 @@ class StatsQueueRecords:
     def items(self):
         after = self.start
         while rows := self.read(partial(self.page, after=after)):
-            for after, key, record in rows:
+            for after, key, record in rows:  # noqa: B007  (the next page starts after it)
                 yield key, record
 
     def values(self):
@@ -73592,9 +73612,10 @@ def recorded_fetch():
 
 
 def live_fetch(path):
-    """Fetch origin main into the live checkout, unless another run holds the try right now: on a trigger only (the
-    owner's call, r199), never a timer. Returns (ran, state), the state as recorded after it. Raises OSError when the
-    state can't be kept, and then nothing fetches."""
+    """Fetch origin main into the live checkout, unless another run holds the try right now. Where a Maestro project owns
+    the checkout it runs on a trigger only (the owner's call, r199). Elsewhere the page also runs it every hour (his
+    call, #1650). Returns (ran, state), the state as recorded after it. Raises OSError when the state can't be kept, and
+    then nothing fetches."""
     folder = open_folder(os.path.dirname(queue_path()) or ".", create=True)
     try:
         lock = open_own(LIVE_LOCK_FILE, os.O_RDWR | os.O_CREAT, folder)
@@ -76047,7 +76068,7 @@ def codex_hook_trust(data):
     except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
         return False, f"can't read {CODEX.config_path()} to see whether Codex trusts setup's hooks ({error})"
     off, changed, new = [], [], []
-    for event, name, matcher in CODEX_SETUP_EVENTS:
+    for event, name, _ in CODEX_SETUP_EVENTS:
         groups = dict_of(data.get("hooks")).get(event) or []
         where = next((index for index, group in enumerate(groups)
                       if [entry for entry in group.get("hooks", []) if is_setup_hook(entry)]), None)
@@ -77083,7 +77104,7 @@ HELP_GROUPS = (
         ("launch", "start a new agent in a new Rex window"),
         ("restart", "restart a stopped agent by its newest session id"),
         ("takeover", "run the maestro-worker skill in a user-started session"),
-        ("relay", "send a guarded message to one session (--history for past relays)"),
+        ("relay", "send a guarded message to one session (--list for past relays)"),
         ("answer", "answer an agent's open question dialog (Tier 3: dry run, then --confirm)"),
         ("set", "change an agent's model, effort, or idle policy in place"),
         ("tidy", "clear or compact an agent's context (Tier 3: dry run, then --confirm)"),
@@ -77226,7 +77247,7 @@ GROUP_HELP_TEXT = {
     "review": (
         "usage: maestro review AGENT [--all] [--label REF] [--json]\n"
         "       maestro review VERB [ARGS ...]\n\n"
-        "Inspect an agent's saved reviews or run Maestro-managed Codex review rounds.\n\n"
+        "Inspect an agent's saved reviews or run Maestro-managed review rounds (Codex or Gemini).\n\n"
         "verbs:\n"
         "  request         request a review round ([--pr REPO#N|N] | [TARGET], [--worktree PATH], [--rounds N], [--task], [--triage -|FILE])\n"
         "  show            read a review's round, verdict, and findings (vN, [--round N])\n"
@@ -77833,8 +77854,8 @@ def add_queue_commands(commands):
     relay.add_argument("--retry", help="paste again a relay held before its write, by id")
     relay.add_argument("--drop", help="give up on a pending relay, by id. Needs --reason")
     relay.add_argument("--reason", help="with --drop: why")
-    relay.add_argument("--list", action="store_true", help="list pending and recent relays")
-    relay.add_argument("--all", action="store_true", help="with --list: include delivered and dropped relays")
+    relay.add_argument("--list", action="store_true", help="list pending and delivered relays")
+    relay.add_argument("--all", action="store_true", help="with --list: include answered and dropped relays")
     relay.add_argument("--resume-api-error", dest="resume_api_error", action="store_true",
                        help="send the fixed API-error resume relay to TARGET")
     relay.add_argument("--rebase-conflict", dest="rebase_conflict",
@@ -78055,8 +78076,8 @@ def add_queue_commands(commands):
     agents.set_defaults(handler=cmd_agents)
 
     launch = commands.add_parser("launch", help="a new agent in a new Rex window, only on the owner's explicit ask, or a "
-                                 "throwaway for a live check (--unasked throwaway_check), or the launch a project rule names "
-                                 "(--unasked project_rule)")
+                                 "throwaway for a live check (--unasked throwaway_check), or the launch a project rule or the "
+                                 "seat policy names (--unasked project_rule or seat_policy)")
     launch.add_argument("--about", help="2 to 4 words on what it works on, for its Rex label after the name")
     launch.add_argument("--text", help="the task, in Maestro's words, under the relay's rules. - reads stdin")
     launch.add_argument("--words", help="optional: the owner's words to quote, on their own labelled line")

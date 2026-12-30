@@ -318,6 +318,23 @@ def live_checkout_resolved_fn():
     return _opt("live_checkout_resolved")
 
 
+def self_update_checkout():
+    """The live checkout when no Maestro project owns it, so `maestro update` is what moves it (#1650), else None. None too
+    when that can't be told: the page loses this button, not everything."""
+    try:
+        path = _req("live_checkout_resolved")()
+        return path if path and _req("claiming_project")(path) is None else None
+    except Exception:
+        return None
+
+
+def fetch_if_older(path, seconds):
+    """Fetch origin's main into the checkout unless the last try is newer than that, whether it worked or not."""
+    last = _req("parse_time")(_req("recorded_fetch")().get("attempt_at"))
+    if last is None or not 0 <= (_req("now_utc")() - last).total_seconds() < seconds:
+        _req("live_fetch")(path)
+
+
 def passed_ride_outcomes_fn():
     return _opt("passed_ride_outcomes")
 

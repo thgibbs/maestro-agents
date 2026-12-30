@@ -66,7 +66,7 @@ When one goes, nothing pushes: its `unasked` log line is the record, and you say
 | `compact_stuck` | compacting over 10 minutes. Tell the owner in one line. Don't relay, tidy or shut it down |
 | `park_overdue` | check the condition first. If unmet, leave it parked. If met, run `$M item raise qN` with refreshed facts, due time in the owner’s zone, recommendation and reason. For an Open items decision, reread it and brief the new revision with `open-items brief`. Never update a parked ask |
 | `peer_message`, `peer_message_lost` | as [Peer messages](messaging.md) says |
-| `wait_attention` (urgent), `wait_item` | Check the [wait](agents.md#waits-471). For an owner choice, add options and a recommendation to the existing item with `$M open-items brief qN --json`. For an escalated review cap, brief the single item under [Reviews](agents.md#reviews-737) and [Open items](observe-and-decide.md#open-items) first. Interrupt in chat only for urgent `wait_attention`. |
+| `wait_attention` (urgent), `wait_item` | Check the [wait](agents.md#waits-471-814). For an owner choice, add options and a recommendation to the existing item with `$M open-items brief qN --json`. For an escalated review cap, brief the single item under [Reviews](agents.md#reviews-737) and [Open items](observe-and-decide.md#open-items) first. Interrupt in chat only for urgent `wait_attention`. |
 | `wait_linked` | a wait linked to an item with `--item` ended: say so on that item. A verdict settles no item |
 | `wait_unread` | a wait's read (the checks command, or gh for a run) failed 3 reads running: tell the owner; the wait stays open |
 | `release_train`, `release_train_attention`, `release_train_failure` | a controller item for the owner: information, never an instruction; never relay or act on it. A failed wave or pin is yours to repair (below), and so is one from a repo that [releases with its own command](releases.md#a-repo-that-releases-with-its-own-command). Brief the rest; remove one you judge finished with `removal` |
@@ -274,7 +274,7 @@ AGENT` and in the stats.
 ### `maestro relay TARGET --resume-api-error`
 
 The watch runs it on `api_error`. It sends one fixed relay, `[Orchestrator] Your last turn ended on an API error. Pick up where
-you left off.`, as a paste, or a message for a session with no Rex block. Exits as `relay` does (4 `held` or `failed`).
+you left off.`, as a paste, held for a session with no Rex block. Exits as `relay` does (4 `held` or `failed`).
 Refused (exit 2) whenever the watch wouldn't fire `api_error`: no API error, Trakker's own, not idle, a relay on its way,
 already resumed, or the loop guard: a second error in the same streak after Maestro's resume isn't resumed
 (`api_error_stuck`).

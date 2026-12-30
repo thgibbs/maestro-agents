@@ -50,6 +50,7 @@ import owner_forward
 import photos
 import page_watchdog
 import project_tools
+import self_update
 import trakker_restart
 import trakker_start
 import unblock
@@ -63,6 +64,8 @@ IDLE_REFRESH_SECONDS = 300  # with no page connected, every this often whatever 
 PAGE_GONE_SECONDS = 60       # no page is connected once no event stream has asked for events for this long
 WATCH_SECONDS = 1         # how often the sources are looked at (a stat each)
 CHAT_SECONDS = 3
+VERSION_SECONDS = 3600    # how often a new Maestro version is looked for, where no Maestro project owns the checkout (#1650)
+VERSION_LOOK_SECONDS = 60  # and how often the last look's age is read, so a restarted page keeps to the hour
 PUBLISH_SECONDS = 2       # how often the publisher builds what the page shows and compares it with what it sent
 HEARTBEAT_SECONDS = 15    # an event stream with nothing to send says so this often: a dead page's thread ends
 RETRY_MS = 3000           # the browser's own wait before it reconnects a dropped stream
@@ -242,7 +245,7 @@ API_ROUTES = frozenset(("/api/open-items/source", "/api/open-items/history", "/a
                         INITIATIVE_ATTACHMENT_UPLOAD, "/api/initiative/attachment/remove",
                         "/api/unblock", "/api/urgent/seen", "/api/writes/dismiss",
                         "/api/settings", "/api/trakker/restart", "/api/trakker/restart/dismiss", "/api/trakker/start",
-                        "/api/tools/run", PHOTO_UPLOAD))
+                        "/api/self-update", "/api/self-update/dismiss", "/api/tools/run", PHOTO_UPLOAD))
 
 
 def api_timing_path(method, path):
@@ -2549,6 +2552,40 @@ class App:
                 sys.stderr.write(f"maestro-ui: {error}\n")
             self.stop.wait(interval)
 
+    def version_loop(self):
+        while not self.stop.wait(VERSION_LOOK_SECONDS):
+            try:
+                self.check_version()
+            except Exception as error:  # a failed look must not end the loop
+                sys.stderr.write(f"maestro-ui: {error}\n")
+
+    def check_version(self):
+        """#1650: the hourly fetch. The next status read shows what it found."""
+        path = maestro_lib.self_update_checkout()
+        if path:
+            maestro_lib.fetch_if_older(path, VERSION_SECONDS)
+
+    def self_update_view(self):
+        """#1650: the banner's own Update, or None where a Maestro project owns the checkout and its controller updates
+        it. Not offered in loopback mode, as the controller's isn't: a restart gives that page a new token, so an open
+        tab couldn't come back to say how it went."""
+        if maestro_lib.self_update_checkout() is None:
+            return None
+        return {"can_update": self.tailnet is not None, "run": self_update.view()}
+
+    def start_update(self):
+        """POST /api/self-update: run `maestro update`."""
+        if self.tailnet is None or maestro_lib.self_update_checkout() is None:
+            return 409, {"error": "This page can't update Maestro"}
+        code, error = self_update.start()
+        self.publish()
+        return code, {"error": error} if error else {"ok": True}
+
+    def dismiss_update(self):
+        error = self_update.dismiss()
+        self.publish()
+        return (409, {"error": error}) if error else (200, {"ok": True})
+
     def start_threads(self):
         threading.Thread(target=self.first_refresh_then_loop, daemon=True).start()
         threading.Thread(target=self.items_loop, daemon=True).start()
@@ -2556,6 +2593,7 @@ class App:
         threading.Thread(target=self.publish_loop, daemon=True).start()
         threading.Thread(target=self.attachments_loop, daemon=True).start()
         threading.Thread(target=self.sender.run, daemon=True).start()
+        threading.Thread(target=self.version_loop, daemon=True).start()
 
     def facts_view(self, repos=None):
         """PR titles, links and descriptions from the release controller's cached facts, read only. No file, an unreadable
@@ -2646,6 +2684,7 @@ class App:
                                                             and not self.start_blocked)},
                 "trakker": trakker,  # #936: the name the page says for Trakker, and its picture
                 "trakker_restart": self.trakker_restart.view(),
+                "self_update": self.self_update_view(),
                 "tools": project_tools.menu(),  # #1555
                 "forwarder_banner": data.forwarder_banner(status),  # #1095
                 "limits": data.limits_view(maestro_lib.page_limits_read(), now),  # #1295: the Stats view's Limits card
@@ -3150,6 +3189,10 @@ def make_handler(app):
                     return self._send(400, {"error": "Expected a tool's name only"})
                 login = self.headers.get(LOGIN_HEADER) if app.tailnet else None  # the guard checked there's just one
                 return self._send(*app.tools.start(body["name"], login=login))
+            if path == "/api/self-update":
+                return self._send(*app.start_update())
+            if path == "/api/self-update/dismiss":
+                return self._send(*app.dismiss_update())
             if path == "/api/trakker/restart":
                 snapshot, code, error = app.trakker_restart.start(body.get("mode"))
                 if error:

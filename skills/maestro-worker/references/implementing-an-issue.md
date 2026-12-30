@@ -80,7 +80,7 @@ Branch reviews read committed work only, so every review round starts with a com
 
 ## Phase 3 — The draft PR and the review loop
 
-Maestro runs the reviews: a worker asks for each round, and Maestro runs Codex on the pushed commit, stores the round and its findings, reports the cap, and wakes the worker when the round ends. Maestro keeps every round's record, so the worker writes no round block and no review ledger.
+Maestro runs the reviews: a worker asks for each round, and Maestro runs the reviewer, Codex or Gemini, on the pushed commit, stores the round and its findings, reports the cap, and wakes the worker when the round ends. Maestro keeps every round's record, so the worker writes no round block and no review ledger.
 
 ### Open the PR as a draft
 
@@ -110,6 +110,6 @@ Keep it short: PR link + one sentence on the change, the review's id and where i
 
 ## Notes
 
-- Codex sees only the diff plus what it reads in the scratch checkout — not this conversation or your scope note. Each round is a fresh run; Maestro gives it the earlier rounds' findings and your triage.
+- The reviewer sees only the diff plus what it reads in the scratch checkout — not this conversation or your scope note. Each round is a fresh run; Maestro gives it the earlier rounds' findings and your triage.
 - Never start a subagent, not even for read-only exploration: do the work in your own session. Reviews Maestro runs (`review request`) are not subagents.
 - Do not skip the review loop. Where Maestro runs the reviews, never open a PR as ready for review or mark one ready yourself.

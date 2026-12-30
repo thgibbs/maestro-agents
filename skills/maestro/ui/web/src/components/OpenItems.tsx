@@ -7,26 +7,18 @@ import type { AttachmentRow } from "../types/media.ts";
 import { useAppStores } from "./AppContext.tsx";
 import { AttachmentTile } from "./AttachmentsSection.tsx";
 import { StaleNote } from "./StaleNote.tsx";
+import { boardScope, useMarkSeen } from "./topMarker.ts";
 import { useTrakkerName } from "./TrakkerName.tsx";
 
 export function useBoard(state: StateResponse | null) {
   const store = useAppStores().uiStore.answers;
-  const scope = JSON.stringify([location.pathname, state?.project]);
+  const scope = boardScope(state);
   const board = useSyncExternalStore(store.subscribe, () => store.read(scope));
   const rows = state?.open_items?.filter(item => {
     const draft = board.drafts[item.id];
     return draft?.status !== "saved" || draft.revision !== item.revision;
   });
   return {store, scope, board, rows, label:"Open items (" + (rows?.length ?? "?") + ")"};
-}
-
-/** How many of the board's open items the list hasn't shown yet (#1248). */
-export function useUnseen(state: StateResponse | null) {
-  const store = useAppStores().uiStore.itemsSeen;
-  const {rows, scope} = useBoard(state);
-  const seen = useSyncExternalStore(store.subscribe, () => store.read(scope));
-  const keys = rows?.map(itemKey) ?? null;
-  return {store, scope, keys, unseen: keys ? keys.filter(key => !seen.has(key)).length : 0};
 }
 
 export function AnswerResults({state}: {state:StateResponse | null}) {
@@ -82,20 +74,7 @@ export function OpenItemsList({ state }: { state: StateResponse | null }) {
   const { uiStore, overlayBridge, streamStore } = useAppStores();
   const ui = useSyncExternalStore(uiStore.subscribe, uiStore.getSnapshot);
   const {rows} = useBoard(state);
-  const {store, scope, keys} = useUnseen(state);
-  // On a phone the list is on screen only while the drawer is open.
-  const visible = ui.view === "console" && (!ui.isPhone || ui.drawer);
-  const shown = keys ? JSON.stringify(keys) : null;
-  useEffect(() => {
-    // Never clear marks while the queue is unknown: its return would light the dot for everything.
-    if (!visible || shown === null) return;
-    const mark = () => {
-      if (document.visibilityState !== "hidden") store.mark(scope, JSON.parse(shown) as string[]);
-    };
-    mark();
-    document.addEventListener("visibilitychange", mark);
-    return () => document.removeEventListener("visibilitychange", mark);
-  }, [visible, shown, scope, store]);
+  useMarkSeen("drawer", rows?.map(itemKey) ?? []);
   if (!rows) return <div className="empty">Queue unavailable
     <button className="linkish" type="button" onClick={() => streamStore.open()}>Refresh</button>
   </div>;
@@ -121,10 +100,11 @@ export function OpenItemDetail({ state, id }: { state: StateResponse | null; id:
   const { overlayBridge, apiClient } = useAppStores();
   const {board, rows, store, scope:project} = useBoard(state);
   const scope = project + id;
+  const item = rows?.find(row => row.id === id);
+  useMarkSeen("detail", item ? [itemKey(item)] : []);
   if (id === "history") return <History key={scope} />;
   if (!state?.open_items) return <div className="empty">Queue unavailable</div>;
   if (!id) return <div className="empty">Select an open item to see its details.</div>;
-  const item = rows?.find(row => row.id === id);
   const draft = board.drafts[id];
   const receipt = state.item_receipts?.[id] ?? (draft?.status === "saved" ? draft : null);
   const previous = draft && draft.status !== "saved" && draft.status !== "sending" &&
