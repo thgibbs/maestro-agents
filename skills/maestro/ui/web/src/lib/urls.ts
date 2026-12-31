@@ -3,7 +3,7 @@ import type { GitHubUrl, MediaUrl, PageBase, PhotoUrl, TrainMount } from "../typ
 export const PROJECT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 export const MOUNT_RE = /^\/train\/[a-z0-9][a-z0-9-]{0,40}$/;
 export const GITHUB_URL_RE = /^https:\/\/github\.com\/[^\s"'<>]+$/;
-export const ATT_ID_RE = /^[0-9a-f]{64}\.(png|jpg|gif|webp|mp4|webm|mov|md|pdf)$/;
+export const ATT_ID_RE = /^[0-9a-f]{64}\.(png|jpg|gif|webp|mp4|webm|mov|md|pdf|html)$/;
 export const ATT_PREFIX = "/api/attachment/";
 export const PHOTO_ID_RE = /^[0-9a-f]{64}\.(jpg|png)$/;
 export const FILE_ID_RE = /^[0-9a-f]{64}-[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;

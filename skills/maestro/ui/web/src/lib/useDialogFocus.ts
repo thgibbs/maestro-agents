@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
@@ -17,16 +17,30 @@ function isNativeMediaControl(el: HTMLElement | null): boolean {
 }
 
 const openDialogStack: HTMLElement[] = [];
+const dialogListeners = new Set<() => void>();
 
 function registerOpenDialog(container: HTMLElement): void {
   const idx = openDialogStack.indexOf(container);
   if (idx !== -1) openDialogStack.splice(idx, 1);
   openDialogStack.push(container);
+  for (const listener of [...dialogListeners]) listener();
 }
 
 function unregisterOpenDialog(container: HTMLElement): void {
   const idx = openDialogStack.indexOf(container);
   if (idx !== -1) openDialogStack.splice(idx, 1);
+  for (const listener of [...dialogListeners]) listener();
+}
+
+function subscribeDialogs(listener: () => void): () => void {
+  dialogListeners.add(listener);
+  return () => dialogListeners.delete(listener);
+}
+
+/** Whether a modal dialog covers the page: a photo, a preview, Settings (#1665). */
+export function useModalOpen(): boolean {
+  return useSyncExternalStore(subscribeDialogs, () =>
+    openDialogStack.some((dialog) => dialog.getAttribute("aria-modal") === "true"));
 }
 
 function isTopDialog(container: HTMLElement): boolean {

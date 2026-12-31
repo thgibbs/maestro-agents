@@ -138,7 +138,7 @@ it, a markdown file's an "MD" button that opens it in the lightbox.
 **Serving: `GET /api/attachment/<id>`**, behind the same owner checks as every route ([Security](operations.md#security)), and then, in
 order (`server.open_attachment`):
 
-1. The id matches `^[0-9a-f]{64}\.(png|jpg|gif|webp|mp4|webm|mov|md|pdf)$`.
+1. The id matches `^[0-9a-f]{64}\.(png|jpg|gif|webp|mp4|webm|mov|md|pdf|html)$`.
 2. bin/maestro has the optional names (below).
 3. bin/maestro's `attachment_path(id)` gives a path: it does only for an id an index row holds.
 4. That path's realpath is strictly inside the store's realpath (`MAESTRO_ATTACHMENTS`, else
@@ -152,12 +152,13 @@ Any refusal is a 404 with JSON (`not found`, or `not served: its bytes aren't a 
 "removed", "present": false}`. The `Content-Type` is the id's extension's mime (`data.MEDIA_TYPES`, pinned equal to
 bin/maestro's `ATTACHMENT_TYPES`), which is the row's: bin/maestro refuses a row whose mime differs. So only
 `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `video/mp4`, `video/webm`, `video/quicktime`, `text/markdown;
-charset=utf-8` and `application/pdf` are ever sent, never SVG or HTML. A media response carries
-`X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'` (in place of the page's, never
-both), `Content-Disposition: inline` (for a document `inline; filename="attachment-<first 12 hex>.<ext>"`, so a save
-from the viewer keeps its type; `server.media_disposition`), `Cache-Control: private,
-max-age=3600`, `Cross-Origin-Resource-Policy: same-origin`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and
-`Accept-Ranges: bytes`. One `Range: bytes=a-b`, `a-` or `-n` gets a 206 with `Content-Range` (Safari won't play video
+charset=utf-8`, `application/pdf` and `text/html; charset=utf-8` are ever sent, never SVG. A non-HTML media response
+carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'` (in place of the
+page's, never both), `Content-Disposition: inline` (for a document `inline; filename="attachment-<first 12 hex>.<ext>"`,
+so a save from the viewer keeps its type; `server.media_disposition`), `Cache-Control: private, max-age=3600`,
+`Cross-Origin-Resource-Policy: same-origin`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and
+`Accept-Ranges: bytes`. An HTML attachment (`text/html; charset=utf-8`, #1666) sends the same headers without a
+`Content-Security-Policy`, so its styles, scripts and external libraries run in its own tab. One `Range: bytes=a-b`, `a-` or `-n` gets a 206 with `Content-Range` (Safari won't play video
 without it); one past the end gets a 416 with `Content-Range: bytes */SIZE`; several ranges, another unit or a
 malformed one get the whole file. The body is streamed in 256 KiB reads from the open file. The page's own CSP adds
 `media-src 'self'` and keeps `img-src 'self'`.

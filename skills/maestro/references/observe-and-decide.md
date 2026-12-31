@@ -132,7 +132,7 @@ production", never deployed or not deployed. When they can't settle it, `--check
 
 ## Open items
 
-Follow [Preparing a decision](../SKILL.md#preparing-a-decision) for what belongs here and what goes in chat.
+Follow [Preparing a decision](../SKILL.md#preparing-a-decision) for what belongs here, and [Chat and Status](../SKILL.md#chat-and-status) for the rest.
 
 Run `$M open-items pending --json` at startup and on every wake or reconnect, including `decision_brief` and
 `open_item_answer`. The first scan enables grouped briefing notifications. It also checks for source replies.
@@ -236,8 +236,8 @@ read, oldest first. For each:
 5. **Mark it last, in list order:** `$M mark SESSION TURN --item q3` or `--none --note "..."`. Never mark a turn you
    haven't read, and never just to get past `mark`'s refusal.
 
-**Review progress.** No review rounds, findings, fixes or test counts reach the owner. A turn that only
-reports code-review progress is marked `--none --note "review progress"`, with not a word to the owner. Report Trakker's cap decision in one line.
+**Review progress.** No review rounds, findings, fixes or test counts go in chat. A turn that only
+reports code-review progress is marked `--none --note "review progress"`; what changed can be a `review` status update. Report Trakker's cap decision in one line.
 Only escalated caps go in Open items.
 Report work ready for inspection only when that’s information alone. A question,
 permission prompt, `owner_command` or `production_run` inside a review turn still becomes its item.
@@ -832,11 +832,12 @@ runs again on the copy.
 | png, jpg, gif, webp | image, `image/png`, `image/jpeg`, `image/gif`, `image/webp` | 10 MB (`IMAGE_MAX_BYTES`) |
 | mp4, mov, webm | video, `video/mp4`, `video/quicktime`, `video/webm` | 100 MB (`VIDEO_MAX_BYTES`) |
 | pdf | document, `application/pdf` | 25 MB (`PDF_MAX_BYTES`) |
+| html | document, `text/html; charset=utf-8`: strict UTF-8 text opening with `<!doctype html` or `<html` | 5 MB (`HTML_MAX_BYTES`) |
 | md | document, `text/markdown; charset=utf-8`: strict UTF-8 text, not opening with `<!doctype`, `<html`, `<svg` or `<?xml` | 2 MB (`MARKDOWN_MAX_BYTES`) |
 
-Also refused: a symlink or non-regular file; svg, html, an empty file, HEIC, Matroska; a file whose structure doesn't run
+Also refused: a symlink or non-regular file; svg, an empty file, HEIC, Matroska; a file whose structure doesn't run
 to its real end or carries no media (a polyglot); markup or script in the bytes (`<script`, `<iframe`, `javascript:` and
-the like; markdown skips this); a PDF with active content (`/JS`, `/JavaScript`, `/Launch`, embedded files, `/SubmitForm`,
+the like; markdown and html skip this); a PDF with active content (`/JS`, `/JavaScript`, `/Launch`, embedded files, `/SubmitForm`,
 `/ImportData`, `/GoToE`, rich media, `/XFA`, `/AA`, `/Encrypt`) or an object stream it can't inflate; anything that
 won't fit the 2 GB store cap after pruning.
 
@@ -875,14 +876,16 @@ reading the turn back for an excerpt took 12 s for one agent's 100), so there's 
 
 ### `attachment_path(id)`
 
-Returns the store path only for an id matching `^[0-9a-f]{64}\.(png|jpg|gif|webp|mp4|webm|mov|md|pdf)$` that an `added`
+Returns the store path only for an id matching `^[0-9a-f]{64}\.(png|jpg|gif|webp|mp4|webm|mov|md|pdf|html)$` that an `added`
 row holds, else None.
 
 ### The serving contract
 
 The byte scan is a backstop. Anything serving an attachment must use `attachment_path(id)`, the row's exact `mime`,
-`X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`, and never serve it as script or HTML: only
-`<img>`, `<video>`, markdown built as text, a PDF in its own tab under that CSP, or a download.
+and `X-Content-Type-Options: nosniff`. Non-HTML attachments carry `Content-Security-Policy: sandbox` and are never
+served as script or HTML (`<img>`, `<video>`, markdown built as text, a PDF in its own tab under that CSP, or a
+download). HTML attachments (`text/html; charset=utf-8`) open in their own tab as working pages without a restrictive
+CSP (#1666).
 
 ### Pruning
 

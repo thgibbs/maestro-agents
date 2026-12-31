@@ -19,7 +19,7 @@ Either way, it updates every project on the machine:
 3. It copies each project's `maestro.db` and `train.db` to a new folder in `~/.maestro/updates/`. If anything can't be
    copied, it stops there. The newest five updates' copies are kept.
 4. It moves the checkout forward.
-5. It restarts each project's page and forwarder, and tells its release controller to restart once its train is quiet. A
+5. It restarts the page service and each project's forwarder, and tells its release controller to restart once its train is quiet. A
    service you turned off stays off.
 6. It checks which version each one runs, and prints anything left for you to do, such as a `maestro setup` step.
 
@@ -30,10 +30,63 @@ nothing, and 4 when something is left to do.
 If one of your projects has the Maestro checkout in its `agent_roots`, there's no hourly check, and the button isn't offered
 unless that project's release controller deploys Maestro.
 
+## Moving to the one page service
+
+Maestro used to run a service and a port for each project's page, each with its own Tailscale paths. One service now runs
+them all, on one port, and new projects show up by themselves. Updating doesn't move you. Your old page services keep
+working for now, and a later version will drop them, so move each computer once:
+
+1. **See what would change.** This changes nothing:
+
+   ```
+   ~/.claude/skills/maestro/bin/maestro-ui-restart --all --install --dry-run
+   ```
+2. **Move.** Run it again without `--dry-run`. It saves how each page runs today, stops them, and starts the one service on
+   the lowest port they used. If a page doesn't come up, it puts them all back as they were.
+3. **Run the `tailscale serve` commands it prints.** Until you do, the pages can't be reached through Tailscale. The first
+   command removes everything on that port. If something there isn't Maestro's, step 1 names it, so you can put it back.
+
+Each project's address stays the same. The address with no project name now opens the first project by name. Trakker, your
+agents and the release controllers keep running.
+
+It refuses, and changes nothing, if your pages have different owners or addresses, if one has a setting that one service
+can't keep, or if a deploy is still running or restarting pages.
+
+**To undo the move,** run this, then the `tailscale serve` commands it prints:
+
+```
+~/.claude/skills/maestro/bin/maestro-ui-restart --all --undo
+```
+
+It starts the services it saved. A project you added since never had one, so it prints how to give it one.
+
 ## Going back
 
 The update prints a folder with the version it left (`version.txt`), the copies, and where each came from
 (`stores.txt`). In these steps, `COPY` is that folder and `PROJECT` a project's name. Do steps 2 and 4 for every project.
+
+**First, check that the older version has the one page service:**
+
+```
+git -C ~/.claude/skills/maestro cat-file -e "$(cat COPY/version.txt):skills/maestro/ui/restart_all.py" && echo yes
+```
+
+If it doesn't print `yes`, that version can't run the service, and your pages would stay down. If you moved to it, [undo the
+move](#moving-to-the-one-page-service) before step 1. If you installed with it, there's nothing to undo. In step 2, remove
+the service instead of only stopping it, and after step 3 start each page as that version's install guide says. On Linux:
+
+```
+systemctl --user disable --now maestro-pages
+rm ~/.config/systemd/user/maestro-pages.service
+systemctl --user daemon-reload
+```
+
+On macOS:
+
+```
+launchctl bootout gui/$UID/com.maestro.pages
+rm ~/Library/LaunchAgents/com.maestro.pages.plist
+```
 
 1. **Close Trakker and your agents**, so nothing writes to the data.
 2. **Stop the services.**
@@ -42,7 +95,8 @@ The update prints a folder with the version it left (`version.txt`), the copies,
    |---|---|---|
    | Forwarder | `systemctl --user stop maestro-forward-PROJECT` | `launchctl bootout gui/$UID/com.maestro.forward.PROJECT` |
    | Release controller | `systemctl --user stop maestro-train-PROJECT` | `launchctl bootout gui/$UID/com.maestro.train.PROJECT` |
-   | Page, as a service | `systemctl --user stop maestro-page-PROJECT` | `launchctl bootout gui/$UID/com.maestro.page.PROJECT` |
+   | The page service, once for every project | `systemctl --user stop maestro-pages` | `launchctl bootout gui/$UID/com.maestro.pages` |
+   | A page with a service of its own | `systemctl --user stop maestro-page-PROJECT` | `launchctl bootout gui/$UID/com.maestro.page.PROJECT` |
 
    A page that isn't a service is the process whose `pid` is in `ui.json`, beside the project's `maestro.db`. Stop it with
    `kill`.

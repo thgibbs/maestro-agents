@@ -9,7 +9,10 @@ beside this script (`bin/maestro-ui`), with its output appended to `ui.log` in t
 `--install` runs the server as a service instead (#375): it writes the page's LaunchAgent (com.maestro.page.NAME) or
 systemd user unit (maestro-page-NAME.service) with those arguments, stops the server it replaces, and loads the unit, so
 launchd or systemd starts the page again whenever it exits. Once the unit is loaded, a restart goes through it. See
-../ui/docs/operations.md ("Restarting a page server" and "The page as a service")."""
+../ui/docs/operations.md ("Restarting a page server" and "The page as a service").
+
+`--all` in NAME's place is the one service for every project's page (#1658), in restart_all.py. Where that's installed,
+a restart of NAME replaces only NAME's page process, and its service starts the new one."""
 
 import argparse
 import fcntl
@@ -40,6 +43,10 @@ LOG_TAIL_LINES = 20
 PAGE_LABEL = "com.maestro.page."
 PAGE_UNIT = "maestro-page-"
 PAGE_UNIT_MARK = "Description=Maestro page server for "
+# The one service for every project's page (#1658). The functions below take it as the project None.
+ALL_LABEL = "com.maestro.pages"
+ALL_UNIT = "maestro-pages.service"
+ALL_MARK = "Maestro page service for every project"
 SERVICE_SECONDS = 30.0  # one launchctl or systemctl call
 RESTART_SECONDS = 10  # launchd's ThrottleInterval and systemd's RestartSec: the wait before a page that exited starts again
 # fnm's per-shell folders go when the shell that made them exits, so the unit's PATH leaves them out (#441).
@@ -52,6 +59,10 @@ STATE_OVERRIDES = ("MAESTRO_QUEUE", "MAESTRO_WATCH_STATE", "MAESTRO_SESSIONS_DIR
 
 class Refused(Exception):
     """Nothing was stopped or started: exit 2."""
+
+
+class Stopped(Refused):
+    """The project's page can only say it's stopped."""
 
 
 class Failed(Exception):
@@ -186,6 +197,8 @@ def target(name, info):
         raise Refused(f"something holds {name}'s ui.lock but ui.json's pid {pid} isn't running; stop it by hand")
     if "maestro-ui" not in command:
         raise Refused(f"ui.json's pid {pid} isn't a maestro-ui ({command}); stop {name}'s server by hand")
+    if "--every-project" in command.split():
+        raise Refused(f"{name}'s page belongs to a page service started by hand (pid {pid}); stop or restart that by hand")
     named = project_of(command)
     if named is not None and named != name:
         raise Refused(f"ui.json's pid {pid} is project {named}'s maestro-ui, not {name}'s; stop it by hand")
@@ -265,16 +278,18 @@ def scheduler():
 
 def service_name(name, kind):
     """The label launchd knows the page by, or the unit systemd does."""
+    if name is None:
+        return ALL_LABEL if kind == "launchd" else ALL_UNIT
     return f"{PAGE_LABEL}{name}" if kind == "launchd" else f"{PAGE_UNIT}{name}.service"
 
 
 def service_path(name, kind):
     if kind == "launchd":
-        return os.path.join(maestro_lib.home(), "Library", "LaunchAgents", f"{PAGE_LABEL}{name}.plist")
+        return os.path.join(maestro_lib.home(), "Library", "LaunchAgents", f"{service_name(name, kind)}.plist")
     config = os.environ.get("XDG_CONFIG_HOME")
     if not (config and os.path.isabs(config)):
         config = os.path.join(maestro_lib.home(), ".config")
-    return os.path.join(config, "systemd", "user", f"{PAGE_UNIT}{name}.service")
+    return os.path.join(config, "systemd", "user", service_name(name, kind))
 
 
 def service_call(argv):
@@ -295,6 +310,16 @@ def service_loaded(name, kind):
     if kind == "launchd":
         return service_call(["launchctl", "print", f"{domain()}/{service_name(name, kind)}"])[0] == 0
     return service_call(["systemctl", "--user", "is-enabled", service_name(name, kind)])[0] == 0
+
+
+def all_installed(kind):
+    """Whether this computer's pages run from the one service (#1658)."""
+    return service_loaded(None, kind)
+
+
+def installed_path(name, kind):
+    """The service's file: where systemd has it, since whoever installed it can have had another XDG_CONFIG_HOME."""
+    return systemd_settings(name)[0] if kind == "systemd" and service_loaded(name, kind) else service_path(name, kind)
 
 
 def systemd_settings(name):
@@ -326,7 +351,7 @@ def service_env(name):
         tool_dir = os.path.dirname(os.path.abspath(tool))
         path = [tool_dir, *[part for part in path if part != tool_dir]]
     # MAESTRO_PROJECT, as a detached start sets it: a page started with --train-mount has no --project to name it.
-    env = {"PATH": os.pathsep.join(path), "HOME": maestro_lib.home(), "MAESTRO_PROJECT": name}
+    env = {"PATH": os.pathsep.join(path), "HOME": maestro_lib.home(), **({"MAESTRO_PROJECT": name} if name else {})}
     if os.environ.get("MAESTRO_TERMINAL"):
         env["MAESTRO_TERMINAL"] = os.environ["MAESTRO_TERMINAL"]
     for variable in ("MAESTRO_TMUX_SOCKET", *STATE_OVERRIDES):
@@ -338,12 +363,16 @@ def service_env(name):
     return env
 
 
-def service_text(name, kind, program, args, log):
+def unit_mark(name):
+    return PAGE_UNIT_MARK + name if name else f"Description={ALL_MARK}"
+
+
+def service_text(name, kind, program, args, log, env=None):
     """The page's LaunchAgent or systemd user unit, as text: the server started from program with args, started again
     RESTART_SECONDS after it exits, whatever its exit, its output appended to log. Raises Refused for what a unit
     can't carry."""
     command = [sys.executable, program, *args]
-    env = service_env(name)
+    env = env or service_env(name)
     if kind == "launchd":
         plist = {"Label": service_name(name, kind), "ProgramArguments": command, "EnvironmentVariables": env,
                  "WorkingDirectory": "/", "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": RESTART_SECONDS,
@@ -352,7 +381,7 @@ def service_text(name, kind, program, args, log):
     if any(char.isspace() or ord(char) < 32 for char in log):
         raise Refused(f"the log path {log!r} holds a space or control character, which a unit's StandardOutput can't name")
     try:
-        lines = ["[Unit]", f"{PAGE_UNIT_MARK}{name}", "StartLimitIntervalSec=0", "",
+        lines = ["[Unit]", unit_mark(name), "StartLimitIntervalSec=0", "",
                  "[Service]", "Type=simple", "ExecStart=" + " ".join(unit_quote(part) for part in command),
                  "WorkingDirectory=/",
                  *(f"Environment={unit_quote(f'{key}={value}', expand_dollar=False)}" for key, value in env.items()),
@@ -397,16 +426,17 @@ def installed_command(name, kind, program):
             command, env = job["ProgramArguments"], job["EnvironmentVariables"]
         else:
             lines = text.splitlines()
-            if PAGE_UNIT_MARK + name not in lines:
+            if unit_mark(name) not in lines:
                 raise ValueError("wrong service description")
             [start] = [line.removeprefix("ExecStart=") for line in lines if line.startswith("ExecStart=")]
             command = [part.replace("%%", "%").replace("$$", "$") for part in shlex.split(start)]
         if (not env.get("HOME") or env.get("MAESTRO_PROJECT") != name or os.path.realpath(command[1]) != os.path.realpath(program)
-                or any(value != name for value in flag_values(command, "--project"))):
+                or any(value != name for value in flag_values(command, "--project"))
+                or (name is None) != ("--every-project" in command)):
             raise ValueError("wrong project or launcher")
         return command, env
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, plistlib.InvalidFileException) as error:
-        raise Refused(f"can't verify {name}'s watchdog in {path}: {error}") from error
+        raise Refused(f"can't verify {service_name(name, kind)} in {path}: {error}") from error
 
 
 def preflight(command, env):
@@ -419,7 +449,7 @@ def preflight(command, env):
     try:
         answer = json.loads(result.stdout)
         if not result.returncode and answer.get("stopped"):
-            raise Refused(f"nothing was stopped or started: {answer['stopped']}")
+            raise Stopped(f"nothing was stopped or started: {answer['stopped']}")
         if (not result.returncode and answer["project"] == env["MAESTRO_PROJECT"]
                 and isinstance(answer["directory"], str) and os.path.isabs(answer["directory"])):
             return answer["directory"]
@@ -447,11 +477,15 @@ def wait_for_new_server(name, directory, old_pid, log_path):
     return verify_page(name, info)
 
 
+def restart_argv(service, kind):
+    return (["launchctl", "kickstart", "-k", f"{domain()}/{service}"] if kind == "launchd"
+            else ["systemctl", "--user", "restart", service])
+
+
 def restart_service(name, kind, directory, info, dry_run):
     """Restart the page through its loaded service: launchctl kickstart -k, or systemctl --user restart."""
     service = service_name(name, kind)
-    argv = (["launchctl", "kickstart", "-k", f"{domain()}/{service}"] if kind == "launchd"
-            else ["systemctl", "--user", "restart", service])
+    argv = restart_argv(service, kind)
     if dry_run:
         say(f"{name}'s page runs as a service ({service}): would run {' '.join(argv)}")
         return None
@@ -459,6 +493,27 @@ def restart_service(name, kind, directory, info, dry_run):
     say(f"restarting {name}'s maestro-ui through its service ({service})")
     call_or_fail(argv, f"restarting {name}'s page service")
     return wait_for_new_server(name, directory, old_pid, os.path.join(directory, "ui.log"))
+
+
+def write_service(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temp = f"{path}.{os.getpid()}.tmp"
+    with open(temp, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.chmod(temp, 0o644)
+    os.replace(temp, path)
+    say(f"wrote {path}")
+
+
+def load_service(name, kind, path):
+    """Have launchd or systemd run the service this file describes, now and from each login on."""
+    service = service_name(name, kind)
+    if kind == "launchd":
+        call_or_fail(["launchctl", "bootstrap", domain(), path], f"loading {service}")
+    else:
+        call_or_fail(["systemctl", "--user", "daemon-reload"], "systemctl --user daemon-reload")
+        call_or_fail(["systemctl", "--user", "enable", service], f"enabling {service}")
+        call_or_fail(["systemctl", "--user", "restart", service], f"starting {service}")
 
 
 def install(name, kind, directory, program, start_args, pid, dry_run):
@@ -498,30 +553,23 @@ def install(name, kind, directory, program, start_args, pid, dry_run):
     old_pid = (read_ui_json(directory) or {}).get("pid")
     try:
         if before != text:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
             if before is not None:
                 backup = f"{path}.maestro-backup-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
                 with open(backup, "w", encoding="utf-8") as handle:
                     handle.write(before)
                 say(f"backed up {path} to {backup}")
-            temp = f"{path}.{os.getpid()}.tmp"
-            with open(temp, "w", encoding="utf-8") as handle:
-                handle.write(text)
-            os.chmod(temp, 0o644)
-            os.replace(temp, path)
-            say(f"wrote {path}")
+            write_service(path, text)
         os.makedirs(directory, mode=0o700, exist_ok=True)  # the service manager opens the log before the server runs
     except OSError as error:
         raise Failed(f"couldn't write {path} ({error}); {name}'s maestro-ui is stopped: start it again with "
                      f"maestro-ui-restart {name}")
-    if kind == "launchd":
-        call_or_fail(["launchctl", "bootstrap", domain(), path], f"loading {service}")
-    else:
-        call_or_fail(["systemctl", "--user", "daemon-reload"], "systemctl --user daemon-reload")
-        call_or_fail(["systemctl", "--user", "enable", service], f"enabling {service}")
-        call_or_fail(["systemctl", "--user", "restart", service], f"starting {service}")
+    load_service(name, kind, path)
     say(f"loaded {service}: {name}'s maestro-ui is started again whenever it exits")
     return wait_for_new_server(name, directory, old_pid, log)
+
+
+def default_program():
+    return os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "maestro-ui")
 
 
 def main(argv=None, program=None):
@@ -530,9 +578,13 @@ def main(argv=None, program=None):
     if "--" in argv:
         at = argv.index("--")
         argv, extra = argv[:at], argv[at + 1:]
+    if "--all" in argv:
+        import restart_all
+        return restart_all.main([word for word in argv if word != "--all"], extra, program or default_program())
     parser = argparse.ArgumentParser(prog="maestro-ui-restart",
                                      description="Restart a project's Maestro page server (maestro-ui).")
-    parser.add_argument("project", help="the project whose page server to restart, such as web")
+    parser.add_argument("project", help="the project whose page server to restart, such as web, or --all for the one "
+                                        "service that runs every project's (maestro-ui-restart --all --help)")
     parser.add_argument("--dry-run", action="store_true", help="say what would be stopped and started; do neither")
     parser.add_argument("--standalone", action="store_true",
                         help="use the arguments after -- without adding a controller or project prefix")
@@ -546,13 +598,22 @@ def main(argv=None, program=None):
     # The folder the server itself uses: maestro-ui --project NAME sets the same MAESTRO_PROJECT before reading a path.
     os.environ["MAESTRO_PROJECT"] = name
     directory = maestro_lib.state_dir()
-    program = program or os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "maestro-ui")
+    program = program or default_program()
     info = read_ui_json(directory)
     kind = scheduler()
     try:
         if args.standalone and (args.install or not extra or flag_values(extra, "--project")
                                 or flag_values(extra, "--train-mount")):
             raise Refused("--standalone needs detached page arguments after -- without --project or --train-mount")
+        if all_installed(kind):
+            import restart_all
+            if args.install or args.standalone or extra:
+                raise Refused(f"one service runs every project's page here ({service_name(None, kind)}), {name}'s too: "
+                              "change its arguments with maestro-ui-restart --all --install")
+            started = restart_all.restart_one(name, kind, directory, program, args.dry_run)
+            if started:
+                say(f"{name}'s maestro-ui is up (pid {started.get('page_pid')}) at {started.get('url')}")
+            return 0
         if not args.install and service_loaded(name, kind):
             if extra:
                 raise Refused(f"{name}'s page runs as a service ({service_name(name, kind)}): give new arguments with "

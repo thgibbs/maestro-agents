@@ -27,13 +27,13 @@ CLIPPED_NOTE = "\n\n[clipped: the rest is on the PR]"
 # The train states a PR box can show, the release controller's words. The ledger alone gives only some of them.
 TRAIN_STATES = ("approved", "merging", "merged", "deploying", "deployed", "failed", "held", "none")
 # Attachments. The id is <sha256>.<ext>; the extension fixes the mime (bin/maestro's ATTACHMENT_TYPES, which every
-# added row must match, so it is the row's mime). Nothing else is ever served: no SVG, no HTML. Markdown is served as
-# text the page shows through text nodes; a PDF opens in the browser's own viewer (#84).
-ATTACHMENT_ID_RE = re.compile(r"^[0-9a-f]{64}\.(png|jpg|gif|webp|mp4|webm|mov|md|pdf)$")
+# added row must match, so it is the row's mime). Nothing else is ever served: no SVG. Markdown is served as text the
+# page shows through text nodes; a PDF opens in the browser's own viewer (#84); HTML opens as a working page (#1666).
+ATTACHMENT_ID_RE = re.compile(r"^[0-9a-f]{64}\.(png|jpg|gif|webp|mp4|webm|mov|md|pdf|html)$")
 MEDIA_TYPES = {"png": ("image", "image/png"), "jpg": ("image", "image/jpeg"), "gif": ("image", "image/gif"),
                "webp": ("image", "image/webp"), "mp4": ("video", "video/mp4"), "webm": ("video", "video/webm"),
                "mov": ("video", "video/quicktime"), "md": ("document", "text/markdown; charset=utf-8"),
-               "pdf": ("document", "application/pdf")}
+               "pdf": ("document", "application/pdf"), "html": ("document", "text/html; charset=utf-8")}
 HEVC_CODECS = ("hvc1", "hev1")
 MAX_ATTACHMENT_ROWS = 200  # newest first; the section says "N of total"
 MAX_CAPTION_CHARS = 500

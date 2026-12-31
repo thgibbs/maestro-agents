@@ -2,6 +2,7 @@
 """maestro-ui-restart PROJECT [--install] [--dry-run] [-- MAESTRO-UI-ARGS...]: restart PROJECT's page server
 (maestro-ui), such as web, with the arguments its ui.json records, and start it beside this script
 (bin/maestro-ui). --install runs it as a launchd or systemd service instead, which starts it again whenever it exits.
+maestro-ui-restart --all [--install | --undo]: the one service that runs every project's page (../ui/restart_all.py).
 See ../ui/docs/operations.md ("Restarting a page server")."""
 
 import os

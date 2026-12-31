@@ -16,7 +16,7 @@ merged, since the last one. Read the PRs from its detail.
 
 - **Approved.** Count each PR in `approved` as approved: stop listing it as waiting on the owner, and don't ask the owner to
   approve it. Approving stays the owner's tap: you're only told.
-- **Merged.** Note it, and say nothing to the owner about it.
+- **Merged.** Note it, and post it (`--type release`): the page doesn't show the line itself.
 - **Blocked.** A PR in `blocked` is one the controller blocked: its approval is spent, so it isn't approved any more.
   The block comes to you at once, as its own push, without waiting for the batch: act on it then.
 - **Skipped.** A PR in `skipped` is approved and conflicts with main. Its approval carries, so send its worker
@@ -123,8 +123,8 @@ reconcile.
 
 ## Release decisions
 
-**Approving a PR** isn't a decision to brief. Say in chat that the PR is ready: the page's approval list does the rest, and
-you file no Open item. A real decision about a PR, such as a choice in what it does, still goes in Open items.
+**Approving a PR** isn't a decision to brief. Post that the PR is ready (`$M post --type release --about "#N" "TEXT"`): the page's
+approval list does the rest, and you file no Open item. A real decision about a PR, such as a choice in what it does, still goes in Open items.
 
 A train proposal or a deploy go is a decision like any other: brief it, with what ships, any SQL, what's
 excluded and the risks. Then give them the project’s published Maestro page URL from its tailnet `ui.json` ([operator context](continuity.md#local-operator-context)). They

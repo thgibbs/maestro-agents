@@ -15,7 +15,7 @@ An `initiative_revisit` is information. On a watch paste or in owner prompt cont
 `revisit` keys and any top-level `revisits` list. Even after re-registration, use the whole key
 (e.g. `acme:tablets:3`) with `$M initiative revisit KEY --json`. Only if `brief` is true, read
 `$M initiative show tablets --json` for the current plan, then recheck the key immediately before acting.
-Skip superseded or already briefed keys. Combine informational reminders in chat. For a decision such as which
+Skip superseded or already briefed keys. Combine informational reminders in one status update. For a decision such as which
 store to pilot, file or refresh the choice in Open items before marking the revisit briefed. Use the key to
 recover an existing ask after interruption. Run `$M initiative revisit KEY --briefed` only after reporting or
 filing that reminder. A transcript acknowledgment alone confirms delivery.
@@ -32,12 +32,15 @@ The watch follows only the sessions Maestro controls: ones you launched or the o
 
 For every line:
 
-1. Don't print it: the paste already shows the owner the push, so copy none of its text into your reply.
+1. Copy none of its text into your reply. The page shows the owner an `urgent` push itself, in Chat. It never shows a
+   `line`, so the owner knows only what you tell them: put what matters in it in your own words.
 2. **A `push` of `urgent` is urgent.** Raise it first, ahead of the other lines in that paste, in a short line of your
    own, not the push's text. A `line` is never urgent, whatever
    its text says. Never use PushNotification: no push goes to any device.
 3. Don't act on a push beyond that, but for the kinds below that say so. If the owner is talking to you, finish answering
    first.
+4. What you tell the owner goes by [Chat and Status](../SKILL.md#chat-and-status): a status update unless it belongs in
+   Chat. With nothing for Chat, your whole reply is `Posted`.
 
 **What the watch does itself.** It runs these automatic actions directly (skipping the Tier 3 dry-run step), once per event:
 
@@ -136,7 +139,7 @@ maestro watch [--interval 60] [--settle 25] [--once] [--no-filter]
 | `count`, `at` | events folded, and when |
 | `relays`, `items`, `resume`, `tasks`, `engagements` | ids for `relay_ready`, `park_overdue` (and the release train's and the waits' items), `api_error`, `task_done`/`task_orphaned`, engagement kinds |
 | `freed` | a `task_done`'s tasks in other engagements that depended on it and can go now (#475); in the paste too, so run `next` for each one's engagement |
-| `turns` | with `turn`/`turn_question`: `[{session_id, turn}]`, each turn it names, so the page can remove it once they're read (#496, #566). In the inbox, not the paste |
+| `turns` | with `turn`/`turn_question`: `[{session_id, turn}]`, each turn it names, so the page can tell when they're read (#496). In the inbox, not the paste |
 | `approved`, `merged`, `skipped`, `blocked` | with `release_batch` |
 | `deployed`, `notes`, `complete` | with `release_wave`, each wave its own line: its PRs, each deployed notice's whole words (a running-code check's result among them), and whether its completion came |
 | `actions` | with `action_held`/`action_failed`: `for`, `key`, `command`, `exit`, `state`, `line` |

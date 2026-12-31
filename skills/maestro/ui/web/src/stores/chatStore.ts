@@ -1,6 +1,9 @@
-import type { ChatEntry, ChatResponse, OutboxEntry } from "../types/chat.ts";
+import type { ChatEntry, ChatResponse, OutboxEntry, StatusPost } from "../types/chat.ts";
 import type { ApiClient } from "../lib/apiClient.ts";
 import { UPLOAD_ID_RE } from "../lib/urls.ts";
+import { isUrgentEntry, parseEntryAtMs } from "./urgentStore.ts";
+
+export type ChatTab = "chat" | "status";
 
 export interface ChatSnapshot {
   readonly seq: number;
@@ -10,6 +13,10 @@ export interface ChatSnapshot {
   readonly order: readonly string[];
   readonly outbox: readonly OutboxEntry[];
   readonly working: boolean;
+  /** Trakker's status updates, oldest first (#1665). */
+  readonly posts: readonly StatusPost[];
+  /** How far the owner has seen each tab, on any device, as newestMark counts. */
+  readonly tabSeen: Readonly<Record<ChatTab, number>>;
   readonly unavailable: string | null;
   readonly photoUrls: Readonly<Record<string, string>>;
   readonly shownIds: ReadonlySet<string>;
@@ -34,8 +41,25 @@ export interface ChatStore {
   /** Single-flight coalescing GET /api/chat poll. */
   poll(): Promise<void>;
   toggleShownId(id: string): void;
+  /** The owner has seen a tab up to this mark: saved for every device. */
+  markSeen(tab: ChatTab, mark: number): void;
   /** Cancel or dismiss an outbox message, then poll. Returns error text or null. */
   cancel(id: string): Promise<string | null>;
+}
+
+/** Chat shows an agent's push only when it's urgent (#1665). */
+export function shownInChat(entry: ChatEntry): boolean {
+  return entry.kind === "owner" || entry.kind === "reply" || entry.kind === "shell" || isUrgentEntry(entry);
+}
+
+/** The newest message in a tab that isn't the owner's own: its time in epoch ms in Chat, its id in Status. 0 with none. */
+export function newestMark(chat: Pick<ChatSnapshot, "byId" | "posts">, tab: ChatTab): number {
+  if (tab === "status") return chat.posts.at(-1)?.id ?? 0;
+  let newest = 0;
+  for (const entry of chat.byId.values()) {
+    if (entry.kind !== "owner" && shownInChat(entry)) newest = Math.max(newest, parseEntryAtMs(entry.at) ?? 0);
+  }
+  return newest;
 }
 
 /** Extract only valid photo-id -> URL string mappings from a `/api/chat` response. */
@@ -64,6 +88,9 @@ export function createChatStore(config: ChatStoreConfig): ChatStore {
   let order: readonly string[] = [];
   let outbox: readonly OutboxEntry[] = [];
   let working = false;
+  let posts: readonly StatusPost[] = [];
+  let tabSeen: Readonly<Record<ChatTab, number>> = { chat: 0, status: 0 };
+  let savingSeen = false;
   let unavailable: string | null = null;
   let photoUrls: Record<string, string> = {};
   let shownIds = new Set<string>();
@@ -89,6 +116,8 @@ export function createChatStore(config: ChatStoreConfig): ChatStore {
       order,
       outbox,
       working,
+      posts,
+      tabSeen,
       unavailable,
       photoUrls,
       shownIds,
@@ -110,17 +139,56 @@ export function createChatStore(config: ChatStoreConfig): ChatStore {
     }
   }
 
+  function applyStatus(view: ChatResponse): void {
+    const last = posts.at(-1)?.id ?? 0;
+    const added = (Array.isArray(view.posts) ? view.posts : []).filter((post) => post.id > last);
+    const saved = { chat: view.tab_seen?.chat ?? 0, status: view.tab_seen?.status ?? 0 };
+    const seen = { chat: Math.max(tabSeen.chat, saved.chat), status: Math.max(tabSeen.status, saved.status) };
+    if (added.length || seen.chat !== tabSeen.chat || seen.status !== tabSeen.status) {
+      if (added.length) posts = [...posts, ...added];
+      tabSeen = seen;
+      emit();
+    }
+    // A mark whose save failed goes again with the next read.
+    if (!savingSeen) for (const tab of ["chat", "status"] as const) if (tabSeen[tab] > saved[tab]) void saveSeen(tab);
+  }
+
+  async function saveSeen(tab: ChatTab): Promise<void> {
+    savingSeen = true;
+    try {
+      await apiClient.request("/api/chat/seen", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tab, mark: tabSeen[tab] }),
+      });
+    } catch {
+      // The next read tries again.
+    } finally {
+      savingSeen = false;
+    }
+  }
+
+  function markSeen(tab: ChatTab, mark: number): void {
+    if (mark <= tabSeen[tab]) return;
+    tabSeen = { ...tabSeen, [tab]: mark };
+    emit();
+    void saveSeen(tab);
+  }
+
   async function pollOnce(): Promise<void> {
     try {
       const asked = seq;
+      const lastPost = posts.at(-1)?.id;
       const view = await apiClient.request<ChatResponse>(
-        "/api/chat?after=" + asked + "&boot=" + encodeURIComponent(boot || ""),
+        "/api/chat?after=" + asked + "&boot=" + encodeURIComponent(boot || "") +
+          (lastPost ? "&posts=" + lastPost : ""),
       );
       const recovered = failed;
       const firstLoad = !loaded;
       loaded = true;
       failed = false;
       error = null;
+      applyStatus(view);
 
       const bootChanged = Boolean(boot && view.boot !== boot);
       if (bootChanged) {
@@ -303,6 +371,7 @@ export function createChatStore(config: ChatStoreConfig): ChatStore {
     },
     poll,
     toggleShownId,
+    markSeen,
     cancel,
   };
 }

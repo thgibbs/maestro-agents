@@ -41,6 +41,7 @@ export function Composer() {
   const ids = { box: "box", send: "send", attach: "attach", input: "photoinput", photos: "photos", err: "senderr", note: "boxnote", mentions: "mentions" };
   const composer = useSyncExternalStore(composerStore.subscribe, composerStore.getSnapshot);
   const agents = useSyncExternalStore(streamStore.subscribe, () => streamStore.getSnapshot().state?.agents);
+  const chatOpen = useSyncExternalStore(uiStore.subscribe, () => uiStore.getSnapshot().chatTab === "chat");
   const names = useMemo(() => agentNames(agents), [agents]);
 
   // The `@name` being typed at the caret and the highlighted match. Esc's dismissal names its `@` by how many come
@@ -332,5 +333,6 @@ export function Composer() {
     </>
   );
 
-  return <div className="cmpw">{content}</div>;
+  // Kept in the page behind the Status tab, so a draft stays in the box.
+  return <div className="cmpw" hidden={!chatOpen}>{content}</div>;
 }

@@ -2,12 +2,10 @@
 
 For a project whose PRs merge through the release train and that Maestro never deploys (#1543). The example is a
 made-up project, birdsong: the repo `acme/warbler`, its checkout `~/src/warbler`, its page at `/birdsong` on port 8443.
-For your project, change those names, the `--owner` login and the `--host` name, and take a loopback port no other
-project's page uses in place of 8792. The project's name must be one the page can serve: lower-case letters, digits and hyphens. The first check below says whether it is.
+For your project, change those names, the `owner` login and the `hosts` name. The project's name must be one the page can serve: lower-case letters, digits and hyphens. The first check below says whether it is.
 
-**Who runs what.** The owner runs steps 1 to 6, in their own terminal: they decide who may approve merges, and they
-start services. No agent runs `maestro setup` (step 4), and a page server takes on the environment of the terminal that
-starts it. An agent may run only the commands marked "Check", which read.
+**Who runs what.** The owner runs steps 1 to 4, in their own terminal: they decide who may approve merges, and they
+start services. No agent runs `maestro setup` (step 4). An agent may run only the commands marked "Check", which read.
 
 **Do steps 1 to 3 in one sitting.** From the moment `~/.maestro/projects/birdsong` exists until its controller answers
 in step 3, Maestro can't tell that birdsong's train is quiet. A deploy of Maestro that changes the release controller's
@@ -32,7 +30,9 @@ code waits until then, or for the owner's Override.
 - The Maestro in `~/src/maestro` has the hook. Check: `ls ~/src/maestro/release/bin/merge-only-hook`
 - The repo allows merge commits, and its default branch is `main`. Check:
   `gh repo view acme/warbler --json mergeCommitAllowed,defaultBranchRef`
-- Nothing uses the port. Check: `lsof -nP -iTCP:8792 -sTCP:LISTEN` prints nothing.
+- One service runs every project's page on this Mac. Check: `launchctl print gui/$(id -u)/com.maestro.pages` shows a pid. If
+  it says it could not find the service, [move the pages to it](updating.md#moving-to-the-one-page-service) first, or start
+  it as in [step 7 of the install](install.md#7-start-the-page).
 
 ## 1. The worktree folder
 
@@ -68,7 +68,7 @@ EOF
 ```
 
 `owner` is the Tailscale login whose approvals count. Leave `page_mount` at `/train/birdsong`: that is the
-controller's path, and the page's own is `/birdsong` (step 6).
+controller's path, and the page's own is `/birdsong`.
 
 Check: `TRAIN_PROJECT=birdsong train project show` lists `warbler` with `"deploys": false`, an empty `deploy_order` and
 both `agent_roots`. If it refuses, it says which setting to fix.
@@ -111,23 +111,10 @@ Check: `launchctl print gui/$(id -u)/com.maestro.forward.birdsong` shows a pid.
 
 ## 5. The page
 
-```
-~/.claude/skills/maestro/bin/maestro-ui-restart birdsong --install -- \
-    --tailnet --owner you@example.com \
-    --host NAME.ts.net --public-port 8443 --port 8792
-```
+There's nothing to run. The page service finds the project within a few seconds, and the Tailscale path that serves the
+other projects' pages serves this one too.
 
-Add `--dry-run` before `--` to see the service file first.
-
-## 6. The Tailscale paths
-
-```
-tailscale serve --bg --https=8443 --set-path=/birdsong http://127.0.0.1:8792
-tailscale serve --bg --https=8443 --set-path=/train/birdsong http://127.0.0.1:8792/train/birdsong
-```
-
-Check: `tailscale serve status` lists both beside the other projects' paths. Then open
-`https://NAME.ts.net:8443/birdsong/`: it loads, and names no train problem.
+Check: open `https://NAME.ts.net:8443/birdsong/`. It loads, and names no train problem.
 
 The project now has all its services. Its own Trakker is a separate session, started in its checkout with
 `MAESTRO_PROJECT=birdsong` set ([Projects](operations.md#projects)).

@@ -134,13 +134,15 @@ run without a login.
 
 ## 7. Start the page
 
+One service runs the page of every project on this computer, so you do this once. Projects you add later show up by
+themselves.
+
 **With Tailscale,** so that you can approve, and open it from your phone. Use the same login and name as in step 4:
 
 ```
-~/.claude/skills/maestro/bin/maestro-ui-restart "$MAESTRO_PROJECT" --install -- \
+~/.claude/skills/maestro/bin/maestro-ui-restart --all --install -- \
     --tailnet --owner you@example.com --host NAME.ts.net --public-port 8443 --port 8790
-tailscale serve --bg --https=8443 --set-path=/$MAESTRO_PROJECT http://127.0.0.1:8790
-tailscale serve --bg --https=8443 --set-path=/train/$MAESTRO_PROJECT http://127.0.0.1:8790/train/$MAESTRO_PROJECT
+tailscale serve --bg --https=8443 http://127.0.0.1:8790
 ```
 
 On WSL2, install Tailscale inside WSL and run `tailscale serve` with `sudo`. Install it on Windows too, or Windows can't open
@@ -150,7 +152,7 @@ the page. It's at `https://NAME.ts.net:8443/birdsong/`, with your project's name
 there, but not approve or merge. The command prints its address, which holds the page's key, so don't share it:
 
 ```
-~/.claude/skills/maestro/bin/maestro-ui-restart "$MAESTRO_PROJECT" --install -- --port 8790
+~/.claude/skills/maestro/bin/maestro-ui-restart --all --install -- --port 8790
 ```
 
 ## 8. Start Trakker

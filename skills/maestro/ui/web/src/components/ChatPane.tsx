@@ -1,8 +1,9 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { clock, dayLabel } from "../lib/format.ts";
 import { parseChatBlocks } from "../lib/markdown.ts";
 import { UPLOAD_ID_RE, isImageUpload, photoUrl as buildPhotoUrl, uploadFileName } from "../lib/urls.ts";
+import { shownInChat } from "../stores/chatStore.ts";
 import { isUrgentEntry } from "../stores/urgentStore.ts";
 import type { ChatEntry, OutboxEntry } from "../types/chat.ts";
 import { useAppStores } from "./AppContext.tsx";
@@ -30,6 +31,38 @@ const STUCK_STATES = new Set(["written_unconfirmed", "typed_not_sent", "failed",
 
 export function nearBottom(log: HTMLElement): boolean {
   return log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+}
+
+/** Keeps a list that's following its newest message at the bottom, and one the owner scrolled up where it was. A list
+ * behind another tab, list or view has no height or scroll position, so what it had is kept, and put back as it returns:
+ * before useMarkTabSeen counts its newest message as seen (#1665). Returns the list's onScroll. */
+export function useFollowNewest(logRef: RefObject<HTMLElement | null>, changes: readonly unknown[]): () => void {
+  const { uiStore } = useAppStores();
+  const ui = useSyncExternalStore(uiStore.subscribe, uiStore.getSnapshot);
+  const was = useRef({ stick: true, top: 0, hidden: false });
+  const sample = () => {
+    const log = logRef.current;
+    if (log?.scrollHeight) was.current = { ...was.current, stick: nearBottom(log), top: log.scrollTop };
+  };
+  sample(); // before React commits the new rows
+  const follow = () => {
+    const log = logRef.current;
+    if (!log?.scrollHeight) {
+      was.current.hidden = true;
+      return;
+    }
+    if (was.current.stick) log.scrollTop = log.scrollHeight;
+    else if (was.current.hidden) log.scrollTop = was.current.top;
+    was.current.hidden = false;
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- new messages, and what can bring the list back on screen
+  useLayoutEffect(follow, [...changes, ui.view, ui.pane, ui.tabletChat, ui.chatTab, ui.isPhone]);
+  useLayoutEffect(() => {
+    window.addEventListener("resize", follow);
+    return () => window.removeEventListener("resize", follow);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- follow reads only refs
+  }, []);
+  return sample;
 }
 
 function CodeBlock({ code }: { readonly code: string }) {
@@ -285,9 +318,8 @@ const ChatEntryBubble = memo(function ChatEntryBubble({
   }
 
   if (entry.kind === "push") {
-    const urg = isUrgentEntry(entry);
     return (
-      <div ref={refCb} className={"push " + (urg ? "urgent" : "ln") + (flashing ? " flash" : "")}>
+      <div ref={refCb} className={"push urgent" + (flashing ? " flash" : "")}>
         <span className="tt">
           <LinkedText text={entry.text} />
         </span>
@@ -312,21 +344,16 @@ export function ChatPane() {
   // Keep Today/Yesterday current even when the transcript is idle.
   useSyncExternalStore(clockStore.subscribe, () => new Date().toDateString());
 
-  // Sample sticky scroll before React commits DOM changes; updated on every render without mutating DOM.
-  const stickRef = useRef(true);
-  stickRef.current = logRef.current ? nearBottom(logRef.current) : true;
+  const open = ui.chatTab === "chat";
+  const onScroll = useFollowNewest(logRef, [chat.fullRenderSeq, chat.updateRenderSeq, chat.order, chat.byId]);
 
   const bindNode = useCallback((id: string, isUrgent: boolean, node: HTMLDivElement | null) => {
     if (node && isUrgent) urgentNodesRef.current.set(id, node);
     else urgentNodesRef.current.delete(id);
   }, []);
 
-  // Sync urgent IntersectionObserver targets and sticky scroll only on chat commits.
+  // Sync urgent IntersectionObserver targets only on chat commits.
   useLayoutEffect(() => {
-    const logEl = logRef.current;
-    if (logEl && stickRef.current) {
-      logEl.scrollTop = logEl.scrollHeight;
-    }
     urgentStore.syncNodes(urgentNodesRef.current);
   }, [
     chat.fullRenderSeq,
@@ -335,6 +362,7 @@ export function ChatPane() {
     chat.byId,
     ui.tabletChat,
     ui.view,
+    open,
     urgentStore,
   ]);
 
@@ -365,17 +393,7 @@ export function ChatPane() {
   for (const id of chat.order) {
     const entry = chat.byId.get(id);
     if (!entry) continue;
-    if (entry.kind === "push" && !isUrgentEntry(entry) && entry.handled === true) {
-      continue;
-    }
-    if (
-      entry.kind !== "owner" &&
-      entry.kind !== "reply" &&
-      entry.kind !== "shell" &&
-      entry.kind !== "push"
-    ) {
-      continue;
-    }
+    if (!shownInChat(entry)) continue;
 
     const day = entry.at ? dayLabel(entry.at) : null;
     if (day && day !== lastDay) {
@@ -444,7 +462,7 @@ export function ChatPane() {
   );
 
   return (
-    <div ref={logRef} id="log" className="log">
+    <div ref={logRef} id="log" className="log" hidden={!open} onScroll={onScroll}>
       {content}
     </div>
   );

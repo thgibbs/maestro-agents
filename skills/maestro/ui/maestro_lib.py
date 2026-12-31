@@ -566,6 +566,20 @@ def page_urgent_seen_save(entries):
     return fn(entries, store_path())
 
 
+def page_status_read(after):
+    """#1665: status updates after id `after`, and how far each tab has been seen (read-only)."""
+    fn = _opt("page_status_read")
+    return fn(after, store_path()) if fn is not None else {"posts": [], "tab_seen": {}}
+
+
+def page_tab_seen_save(tab, mark):
+    """Persist how far the owner has seen one of the chat's tabs in maestro.db."""
+    fn = _opt("page_tab_seen_save")
+    if fn is None:
+        raise BorrowMissing("page_tab_seen_save")
+    return fn(tab, mark, store_path())
+
+
 def page_dismissed_writes_save(mount, ids):
     """Persist dismissed production write ids for one train mount in maestro.db."""
     fn = _opt("page_dismissed_writes_save")

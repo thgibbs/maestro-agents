@@ -1,6 +1,6 @@
 export type AttachmentKind = "image" | "video" | "document";
 
-export type DocExt = "md" | "pdf";
+export type DocExt = "md" | "pdf" | "html";
 
 /** Summary carried on each agent row in `/api/state` (`data.attachments_brief` + server `rev`). */
 export interface AttachmentBrief {

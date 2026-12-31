@@ -350,7 +350,9 @@ queue write, an `initiative` change, or a page send) is a writer, so tell Trakke
 1. Stop the forwarder: `launchctl bootout gui/$UID/com.maestro.forward.<project>` (under systemd,
    `systemctl --user stop maestro-forward-<project>.service`). A `kickstart` isn't a stop: launchd's KeepAlive would
    start it again.
-2. Stop the page server: send SIGTERM to the pid in `ui.json`, once `ps -p <pid> -o command=` shows it's that
+2. Stop the page server. Where one service runs every project's page, stop that, which closes the other projects' pages too:
+   `launchctl bootout gui/$UID/com.maestro.pages` (under systemd, `systemctl --user stop maestro-pages`). Stop a page's own
+   service the same way, as `com.maestro.page.<project>` or `maestro-page-<project>`. Otherwise send SIGTERM to the pid in `ui.json`, once `ps -p <pid> -o command=` shows it's that
    project's `maestro-ui`, and wait until `ps -p <pid>` no longer finds it, so a write in flight lands first.
 3. Move the damaged `maestro.db`, `maestro.db-wal` and `maestro.db-shm` into a `damaged-<UTC>/` folder beside them.
    Keep all three as they are for recovery, and never open them in place: a read-write open checkpoints the WAL into
@@ -363,8 +365,10 @@ queue write, an `initiative` change, or a page send) is a writer, so tell Trakke
    `-wal` and `-shm`, and copy in the next newest. If no backup passes, stop here, with the forwarder and the page
    server still stopped.
 5. Start the forwarder again: `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.maestro.forward.<project>.plist`
-   (under systemd, `systemctl --user start maestro-forward-<project>.service`). Start the page server with
-   `~/.claude/skills/maestro/bin/maestro-ui-restart <project>`, from the owner's own terminal.
+   (under systemd, `systemctl --user start maestro-forward-<project>.service`). Start the page's service the same
+   way: `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.maestro.pages.plist`, or `systemctl --user start
+   maestro-pages`. For a page with no service, run `~/.claude/skills/maestro/bin/maestro-ui-restart <project>` from the
+   owner's own terminal.
 6. Check: `maestro queue` and `maestro initiative list` show the queue and the initiatives. Anything changed
    since the backup was taken has to be done again.
 

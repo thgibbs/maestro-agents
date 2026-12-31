@@ -113,37 +113,46 @@ def stop(child):
     return child.wait()
 
 
+def on_signals(shutdown):
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, lambda _signum, _frame: shutdown())
+
+
+def run_page(command, env, project, stopping, *, check=False, pass_fds=(), after_start=None, output=None):
+    """One launch of a project's page, watched until it ends, hangs or stopping is set. Returns (its exit, whether it
+    ever answered the handshake)."""
+    with contextlib.ExitStack() as stack:
+        reader, report = os.pipe()
+        stack.callback(os.close, reader)
+        reply, writer = os.pipe()
+        stack.callback(os.close, writer)
+        try:
+            child = subprocess.Popen(command, pass_fds=(report, reply, *pass_fds), env=dict(env, **{CHANNEL: f"{report},{reply}"}),
+                                     process_group=0, stdout=output, stderr=output)
+        finally:
+            os.close(report)
+            os.close(reply)
+        started = False
+        try:
+            if after_start:
+                after_start()
+            started = monitor(reader, writer, child, project, stopping)
+        except OSError:
+            pass
+        finally:
+            try:
+                code = child.wait(timeout=1) if check else stop(child)
+            except subprocess.TimeoutExpired:
+                code = stop(child)
+    return code, started
+
+
 def supervise(program, project, *, check):
     stopping = []
-
-    def shutdown(signum, frame):
-        stopping.append(signum)
-
-    signal.signal(signal.SIGTERM, shutdown)
-    signal.signal(signal.SIGINT, shutdown)
+    on_signals(lambda: stopping.append(True))
     failures = []
     while not stopping:
-        with contextlib.ExitStack() as stack:
-            reader, report = os.pipe()
-            stack.callback(os.close, reader)
-            reply, writer = os.pipe()
-            stack.callback(os.close, writer)
-            try:
-                child = subprocess.Popen([sys.executable, program, *sys.argv[1:]], pass_fds=(report, reply),
-                                         env=dict(os.environ, **{CHANNEL: f"{report},{reply}"}), process_group=0)
-            finally:
-                os.close(report)
-                os.close(reply)
-            started = False
-            try:
-                started = monitor(reader, writer, child, project, stopping)
-            except OSError:
-                pass
-            finally:
-                try:
-                    code = child.wait(timeout=1) if check else stop(child)
-                except subprocess.TimeoutExpired:
-                    code = stop(child)
+        code, started = run_page([sys.executable, program, *sys.argv[1:]], os.environ, project, stopping, check=check)
         if stopping:
             return 0
         if not started:

@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { useAppStores } from "./AppContext.tsx";
-import { TrakkerIdentity, useTrakkerName } from "./TrakkerName.tsx";
+import { useTrakkerName } from "./TrakkerName.tsx";
 import { ChatPane } from "./ChatPane.tsx";
+import { ChatTabs, StatusPane } from "./ChatTabs.tsx";
 import { Composer } from "./Composer.tsx";
 import { DetailHeader, DetailPane } from "./DetailPane.tsx";
 import { IdCardPop } from "./IdCardPop.tsx";
@@ -43,9 +44,9 @@ export function App({ onCloseDrawer, onBackToDrawer, onCloseDetail }: AppProps) 
         </button>
         <div className="card chat">
           <div className="hd">
-            <span><TrakkerIdentity />{trakker}</span>
-            <span className="hs">{trakker}&apos;s transcript + watch pushes</span>
+            <ChatTabs />
           </div>
+          {ui.chatTab === "status" ? <StatusPane /> : null}
           <ChatPane />
           <Composer />
         </div>

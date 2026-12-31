@@ -348,7 +348,7 @@ export function InitiativeDetail({slug,state}: {slug:string;state:StateResponse}
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.md,.pdf"
+                accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov,.md,.pdf,.html,.htm"
                 hidden
                 onChange={(ev) => {
                   const picked = ev.target.files?.[0];

@@ -2,41 +2,34 @@
 
 ## Publishing it on the tailnet
 
-Not done by this tool, and never from a test. One page server per project, each on its own loopback port, each beside
-its project's controller (`train controller`, which serves the owner API on its owner socket, with no port; each
-`/train/NAME` mount below goes to a page server, which forwards):
+Not done by this tool, and never from a test. One service runs every project's page on one loopback port
+([The one service](#one-service-for-every-projects-page)), beside each project's controller (`train controller`, which
+serves the owner API on its owner socket, with no port):
 
 ```
-~/.claude/skills/maestro/bin/maestro-ui --tailnet --owner you@example.com \
-    --host NAME.ts.net --public-port 8443 --port 8790 --project acme
-~/.claude/skills/maestro/bin/maestro-ui --tailnet --owner you@example.com \
-    --host NAME.ts.net --public-port 8443 --port 8791 --project maestro
-tailscale serve --bg --https=8443 --set-path=/acme http://127.0.0.1:8790
-tailscale serve --bg --https=8443 --set-path=/maestro http://127.0.0.1:8791
+~/.claude/skills/maestro/bin/maestro-ui-restart --all --install -- \
+    --tailnet --owner you@example.com --host NAME.ts.net --public-port 8443 --port 8790
 tailscale serve --bg --https=8443 http://127.0.0.1:8790
-tailscale serve --bg --https=8443 --set-path=/train/acme http://127.0.0.1:8790/train/acme
-tailscale serve --bg --https=8443 --set-path=/train/maestro http://127.0.0.1:8791/train/maestro
 tailscale serve status
 ```
 
-The controllers have no HTTP port: `maestro-ui` answers `/train/NAME/api/...` itself and forwards each request to that
-project's owner socket (see `docs/owner-api.md`, "The owner socket"). Each `/train/NAME` mount goes to a page server,
-keeping the mount in the path the server sees (the `.../train/NAME` after the port). This form is untried here: check
-`tailscale serve status` and a `GET /train/NAME/api/state` from the page once it's set.
+A project added later needs nothing more. The controllers have no HTTP port: a project's page answers
+`/train/NAME/api/...` itself and forwards each request to that project's owner socket (see `docs/owner-api.md`, "The owner
+socket").
+
+A computer that hasn't moved to the one service has a page server and a loopback port for each project, and maps each
+page's `/NAME` and `/train/NAME` to its port with `--set-path`.
 
 `--owner` is the login tailscale serve sends, the same value as the project file's `owner`, which the controller takes. The
 pages are then `https://NAME.ts.net:8443/acme/` and `.../maestro/`, and the controllers' owner
-APIs `https://...:8443/train/acme/api/` and `.../train/maestro/api/` (one controller per project, each under its `page_mount`; it serves no page). Each
-page's `--set-path` is `/` and its `--project` name; each `/train/NAME` `--set-path` must be that project's
-`page_mount`, the same mount `--project` hands the page. `/` goes to one project's server, here acme's, whose page moves the browser to
-`/acme/`. A `--host` without a port matches that host name on any port;
+APIs `https://...:8443/train/acme/api/` and `.../train/maestro/api/` (one controller per project, each under its `page_mount`; it serves no page). `/` goes to the first project
+by name, here acme, whose page moves the browser to `/acme/`. A `--host` without a port matches that host name on any port;
 `--host NAME:8443` also pins the port. Never use Funnel. To take it down: `tailscale serve --https=8443 off`.
 
 ## On WSL2
 
-The page runs inside WSL as it runs on the Mac (docs/windows-plan.md step 8): started by hand, restarted by
-`maestro-ui-restart` and by every deploy, never a systemd unit. A unit's own restarts would fight `maestro-ui-restart`'s.
-Seen working on a WSL2 machine, 2026-11-21.
+The page runs inside WSL as it runs on the Mac, from the one service, here a systemd user unit. The move to it and back was
+tried on Ubuntu 24.04, 2026-12-29, not yet on WSL2.
 
 - **Tailscale inside WSL**, not only on Windows: `tailscale serve` then proxies to `127.0.0.1` in the same Linux system,
   as on the Mac. The page's trust in the `Tailscale-User-Login` header rests on only `tailscale serve` reaching its
@@ -50,13 +43,13 @@ Seen working on a WSL2 machine, 2026-11-21.
   Trakker's pane:
 
 ```
-~/.claude/skills/maestro/bin/maestro-ui-restart maestro -- \
-    --tailnet --owner LOGIN --host NAME.ts.net --public-port 8443 --port 8791
-sudo tailscale serve --bg --https=8443 --set-path=/maestro http://127.0.0.1:8791
+~/.claude/skills/maestro/bin/maestro-ui-restart --all --install -- \
+    --tailnet --owner LOGIN --host NAME.ts.net --public-port 8443 --port 8790
+sudo tailscale serve --bg --https=8443 http://127.0.0.1:8790
 ```
 
-- **After a reboot** (or `wsl --shutdown`), `~/.claude/skills/maestro/bin/maestro-ui-restart maestro`.
-  The rest comes from `ui.json`. `tailscale serve --bg` keeps its mapping across restarts.
+- **After a reboot** (or `wsl --shutdown`), systemd starts the service again, without a login once lingering is on
+  (`maestro setup` turns it on). `tailscale serve --bg` keeps its mapping across restarts.
 - **A deploy's restart** runs under the release controller's environment, which carries the `MAESTRO_TERMINAL`
   `install-agent` read (release/docs/configuration.md).
 
@@ -64,18 +57,21 @@ sudo tailscale serve --bg --https=8443 --set-path=/maestro http://127.0.0.1:8791
 
 The page serves `static/` from disk, but its Python is loaded when the server starts, so a server-side change (to
 `server.py`, `sender.py` and the rest) takes effect only after a restart. A deploy of Maestro does that itself: on
-every deploy, `project/deploy-live` runs the new checkout's `maestro-ui-restart` for each project. The server records
+every deploy, `project/deploy-live` runs the new checkout's `maestro-ui-restart`, once for the one service, or for each
+project with a page of its own. The server records
 the commit it started on in `ui.json` (`code`), and the release controller checks it against the deployed SHA after
 the deploy, and tells the owner of a server still on old code (`project/README.md`, "deploy-live"). Run it by hand
 for that, or after a change that didn't go through a deploy. A restarted server answers at once, and the page shows it
 loading until its first read lands ([At start](state-and-rendering.md#what-each-part-reads)).
 
 ```
-~/.claude/skills/maestro/bin/maestro-ui-restart maestro      # or any project
+~/.claude/skills/maestro/bin/maestro-ui-restart --all        # the one service, with every page
+~/.claude/skills/maestro/bin/maestro-ui-restart maestro      # one project's page
 ~/.claude/skills/maestro/bin/maestro-ui-restart maestro --dry-run
 ~/.claude/skills/maestro/bin/maestro-ui-restart demo -- --port 8792    # never ran: give maestro-ui's arguments
 ```
 
+The rest of this part is about a page server that runs on its own.
 It works in the project's own state folder, the one its server uses (`ui.json` and `ui.lock` beside the queue: see
 "A page per project"). The arguments come from that `ui.json`: `--port`, and in tailnet mode `--owner`, and `--host`
 and `--public-port` from its url (443 when the url has no port), always with `--project NAME`. Arguments after `--`
@@ -101,7 +97,53 @@ the owner's own terminal, not from an agent's session. deploy-live's restart run
 LaunchAgent environment (its `PATH`, with Rex's directory first, and `HOME`), without the controller's `TRAIN_STATE`,
 `TRAIN_LEDGER`, `TRAIN_DB`, `TRAIN_PROJECT` or `TRAIN_PROJECT_FILE`.
 
-### The page as a service
+### One service for every project's page
+
+`maestro-ui --every-project` (`page_service.py`, #1658) owns one loopback port and runs each project's page as a process of
+its own. It reads a request's first line, picks the project, and hands the open connection to that project's page. The page
+answers the browser itself and makes every check in [Security](#security), so nothing of a project passes through the
+service.
+
+| Path | Goes to |
+|---|---|
+| `/NAME`, `/NAME/...` | that project's page |
+| `/train/X/...` | the project whose `page_mount` that is; 404 when two projects name the same one |
+| `/` | the first project by name |
+| anything else | 404 |
+| a page that's down | 503 |
+
+A page answers only its own project's paths. The service reads the project list every five seconds: it starts a new
+project's page and stops a removed one's. A page that hangs or ends is started again without touching the others, after three
+quick starts in a minute once every 10 seconds. Without `--tailnet` the pages are at `http://127.0.0.1:PORT/NAME/`, each
+with a token of its own. It won't start with flags or variables that are one project's (`--project`, `--maestro`,
+`MAESTRO_QUEUE`, `TRAIN_STATE` and the like).
+
+`maestro-ui-restart --all` (`restart_all.py`) runs it as `com.maestro.pages` or `maestro-pages.service`, with the launchd and
+systemd settings in the table below:
+
+- **`--install`** writes the service and starts it. Pages that run on their own are moved over: their service files and
+  arguments are saved in `~/.maestro/page-service/before.json`, they're stopped, and the service starts on the lowest port
+  they used. Arguments after `--` replace the ones read from those pages, and are needed when there are none. If a page
+  doesn't come up in 45 seconds, everything is put back. With the service in place already, `--install -- ARGS` changes its
+  arguments.
+- **`--undo`** stops the service and starts what the move saved.
+- **With neither,** it restarts the service and waits for every page.
+- **`--dry-run`** goes with any of them, and changes nothing.
+
+It refuses (exit 2) before it stops anything when the pages have different owners, addresses or settings, when one uses its
+own data folder, `--maestro` or `--train-mount`, when a working page couldn't start again, and, for a move or an undo, while a
+deploy runs or has page restarts to finish. It never runs a command that changes Tailscale's settings: it prints them, and
+names anything else on that port that they'd remove.
+
+Once the service is in place, `maestro-ui-restart NAME` replaces only NAME's page process, and refuses `--install` and
+arguments after `--`. In each page's `ui.json`, `pid` is the service's, `page_pid` the page's, and `service` the commit the
+service started on, which counts as the page's version while it differs from the page's own. The service's log is
+`~/.maestro/page-service/ui.log`, and each page's is still `ui.log` in its state folder.
+
+### The page as a service of its own
+
+This is the way before the one service. It keeps working for one public release, and
+[updating.md](../../docs/updating.md#moving-to-the-one-page-service) has the move.
 
 The `maestro-ui` launcher supervises one page process, even for a detached start. In `ui.json`,
 `pid` identifies the supervisor and `page_pid` identifies its current child. They exchange a fresh
@@ -147,7 +189,8 @@ arguments and environment. A failed preflight leaves the old service running. A 
 record both processes for this project before the restart helper reports success.
 
 To go back to a detached server: `launchctl bootout gui/$(id -u)/com.maestro.page.NAME` (or `systemctl --user
-disable --now maestro-page-NAME.service`), remove the file, and run `maestro-ui-restart NAME`.
+disable --now maestro-page-NAME.service`), remove the file (then `systemctl --user daemon-reload` under systemd), and run
+`maestro-ui-restart NAME`.
 
 ## A page per project
 
@@ -174,10 +217,10 @@ so the guard sees the route it always did: every refusal, prefixed or not, is th
 another project's prefix, a doubled prefix or `/NAMEx` is a 404. `/NAME` alone redirects (308, after the guard) to
 `/NAME/`. The page itself (`page_html`) has its own files under the prefix and the prefix on `<body data-base>`;
 `app.js` builds every Maestro route and media URL under it (`BASE`), and the controller's mount stays root-absolute.
-The page's own address is `/NAME/`: reached at anything else (`/`, which serve routes to one project's server, or `/NAME`
+The page's own address is `/NAME/`: reached at anything else (`/`, which goes to one project's page, or `/NAME`
 with the mount stripped), it moves there with `location.replace` before it fetches anything. That's how `/` lands on
 `/acme/`: with the mount stripped, `/` and `/acme/` reach acme's server as the same request, so the server can't
-tell them apart and the page does it. Loopback mode serves no prefix: the page stays at `/`.
+tell them apart and the page does it. Loopback mode serves no prefix, except from the one service: the page stays at `/`.
 
 **The switcher.** The server lists `~/.maestro/projects/*/project.json` for each `/api/state`, so a project added or
 removed shows at an open page's next update, with no restart (#1563): folder names only, each a project name with a

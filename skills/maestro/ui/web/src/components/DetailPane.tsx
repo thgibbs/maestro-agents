@@ -500,6 +500,7 @@ export function DetailHeader({
   const { uiStore, engagementStore, streamStore } = useAppStores();
   const { state } = useSyncExternalStore(streamStore.subscribe, streamStore.getSnapshot);
   const {label:itemsLabel} = useBoard(state);
+  const trakker = useTrakkerName();
   const ui = useSyncExternalStore(uiStore.subscribe, uiStore.getSnapshot);
   const eng = useSyncExternalStore(engagementStore.subscribe, engagementStore.getSnapshot);
   const headerRef = useRef<HTMLDivElement | null>(null);
@@ -531,7 +532,7 @@ export function DetailHeader({
   } else if (eng.id !== null && eng.from !== null) {
     backLabel = "\u2190 " + eng.from;
   } else if (ui.chatLink === "engagement" || (ui.chatLink && eng.id === null && !ui.initiative)) {
-    backLabel = "‹ Chat";
+    backLabel = "‹ " + (ui.chatTab === "status" ? "Status" : trakker);
   } else if (eng.id !== null) {
     backLabel = "‹ Back";
   } else if (ui.initiative) {

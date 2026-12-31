@@ -43324,7 +43324,8 @@ GRANT_NOTICE_LOOKUP_VERSION = 64
 RESUME_OUTAGE_VERSION = 65
 WRITER_PROJECTION_VERSION = 66
 QUEUE_LOG_STOP_VERSION = 67  # code that can write a store whose log has stopped; only `queue stop-log` raises the floors to it
-STORE_VERSION = QUEUE_LOG_STOP_VERSION
+STATUS_POSTS_VERSION = 68  # #1665: the page's Status tab
+STORE_VERSION = STATUS_POSTS_VERSION
 STORE_OLDEST_WRITER = WRITER_PROJECTION_VERSION
 QUEUE_COUNTERS_VERSION = 38
 DROP_EXEC_BRIEFINGS_VERSION = 37
@@ -43636,6 +43637,15 @@ PAGE_STATE_SCHEMA = (
     "mount TEXT NOT NULL, write_id TEXT NOT NULL, dismissed_at TEXT NOT NULL, "
     "PRIMARY KEY (mount, write_id))",
 )
+# Version 68 (#1665): Trakker's status updates, and how far the owner has read each of the page's two tabs, on any device:
+# the newest chat entry's time in epoch milliseconds, and the newest status update's id.
+STATUS_POSTS_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS status_posts ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, type TEXT NOT NULL, about TEXT NOT NULL, "
+    "text TEXT NOT NULL, session_id TEXT)",
+    "CREATE INDEX IF NOT EXISTS status_posts_by_about ON status_posts (about, id)",
+    "CREATE TABLE IF NOT EXISTS page_tab_seen (tab TEXT PRIMARY KEY, mark INTEGER NOT NULL)",
+)
 CLOSING_LINK_COLUMN = "ALTER TABLE work_links ADD COLUMN closes INTEGER NOT NULL DEFAULT 1 CHECK (closes IN (0, 1))"
 PROJECT_INITIATIVE_SCHEMA = (
     "CREATE TABLE tracks (slug TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, description TEXT, item TEXT NOT NULL, "
@@ -43891,6 +43901,7 @@ STORE_SCHEMA = (STORE_SCHEMA + INITIATIVE_GRANTS_SCHEMA + QUEUE_COUNTERS_SCHEMA 
 PAGE_URGENT_SEEN_MAX = 500
 PAGE_URGENT_SEEN_DAYS = 7
 PAGE_DISMISSED_WRITES_MAX = 200
+PAGE_STATUS_POSTS_MAX = 200
 _PAGE_STORE_LOCK = threading.Lock()
 
 
@@ -43964,6 +43975,37 @@ def page_state_read(path=None):
             conn.close()
     except sqlite3.Error:
         return {"urgent_seen": {}, "dismissed_writes": {}}
+
+
+def page_status_read(after, path=None):
+    """#1665: the status updates after id `after`, oldest first, with how far each tab has been seen. A first read (0) gets
+    the newest PAGE_STATUS_POSTS_MAX; a later one gets every update it lacks, so a page that slept skips none. Read only,
+    and empty with no store or an older one."""
+    db = path or store_path()
+    found = {"posts": [], "tab_seen": {}}
+    if not os.path.exists(db):
+        return found
+    try:
+        conn = sqlite3.connect(f"file:{urllib.parse.quote(db)}?mode=ro", uri=True, timeout=1)
+        try:
+            if has_table(conn, "status_posts"):
+                rows = conn.execute("SELECT id, at, type, about, text FROM status_posts WHERE id > ? ORDER BY id DESC LIMIT ?",
+                                    (after, -1 if after else PAGE_STATUS_POSTS_MAX)).fetchall()  # -1: no limit
+                found = {"posts": [dict(zip(("id", "at", "type", "about", "text"), row)) for row in reversed(rows)],
+                         "tab_seen": dict(conn.execute("SELECT tab, mark FROM page_tab_seen"))}
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass
+    return found
+
+
+def page_tab_seen_save(tab, mark, path=None):
+    """#1665: the owner has seen one tab up to `mark`. A mark never moves back, so a device that's behind changes nothing."""
+    with _page_store_write(path) as conn:
+        conn.execute("INSERT INTO page_tab_seen (tab, mark) VALUES (?, ?) "
+                     "ON CONFLICT (tab) DO UPDATE SET mark = max(mark, excluded.mark)", (tab, mark))
+        return dict(conn.execute("SELECT tab, mark FROM page_tab_seen"))
 
 
 def page_urgent_seen_save(entries, path=None):
@@ -44260,7 +44302,7 @@ RESUME_OUTAGE_INDEXES = (
     f"CREATE INDEX IF NOT EXISTS q_resume_outage_relay ON q_relays ({RESUME_RECORDED_PID}) WHERE {RESUME_REMOTE_AGENT}",
     f"CREATE INDEX IF NOT EXISTS q_resume_outage_worker ON worker_events ({RESUME_RECORDED_PID}) WHERE {RESUME_REMOTE_WORKER}",
 )
-STORE_SCHEMA += RESUME_OUTAGE_INDEXES
+STORE_SCHEMA += RESUME_OUTAGE_INDEXES + STATUS_POSTS_SCHEMA
 
 
 # Additive upgrades, by the version they start from: a new table, or a new column with a default. Each leaves
@@ -44347,6 +44389,7 @@ STORE_UPGRADES = {1: (REPLY_TAGS_TABLE,),  # version 2: reply_tags. Older code n
                   # version 67 changes nothing: older code still reads and writes the store until its log is stopped.
                   # A later upgrade must never read queue_events: a store whose log has stopped has only its older rows.
                   WRITER_PROJECTION_VERSION: (),
+                  QUEUE_LOG_STOP_VERSION: STATUS_POSTS_SCHEMA,  # version 68. Older code never reads them
                   }
 
 
@@ -55273,7 +55316,7 @@ def nudge_header(batch, more):
             + (f", {more} more next" if more else "") + ". Exact text: maestro pushes --from SEQ")
 
 
-# #958 item 2: routine release-train lines stay in maestro.db's inbox (and on the Maestro page) without waking
+# #958 item 2: routine release-train lines stay in maestro.db's inbox (`maestro pushes`) without waking
 # Trakker via forward_nudge. Failures, conflicts, skips, blocks, incomplete waves, and restart/old-code warnings
 # always wake Trakker.
 QUIET_RELEASE_KINDS = frozenset({"merged", "deployed"})
@@ -55289,7 +55332,7 @@ WAVE_WAKE_CUE = re.compile(
 
 def inbox_line_quiet_for_trakker(line):
     """True when an inbox push line contains only routine release-train traffic (approved/merged/deployed/clean
-    release_wave) that stays on the Maestro page without waking Trakker (#958 item 2)."""
+    release_wave) that stays in the inbox without waking Trakker (#958 item 2)."""
     if not isinstance(line, dict) or line.get("push") == "urgent":
         return False
     kinds = line.get("kinds") or []
@@ -63001,24 +63044,26 @@ def cmd_record(args):
 # store of their own, named by their SHA-256, and a queue row records who showed it, in which turn, and why. A file
 # lives 7 days past when Maestro knew its agent ended; the row stays. Only attach and shutdown ever delete, and only files.
 
-ATTACHMENT_ID = re.compile(r"[0-9a-f]{64}\.(png|jpg|gif|webp|mp4|webm|mov|md|pdf)")
+ATTACHMENT_ID = re.compile(r"[0-9a-f]{64}\.(png|jpg|gif|webp|mp4|webm|mov|md|pdf|html)")
 SHA256_HEX = re.compile(r"[0-9a-f]{64}")
-# extension: (kind, mime). The extension always comes from the bytes. md and pdf are documents (#84): the page shows
-# markdown as text it builds itself, and opens a PDF in the browser's own viewer or downloads it.
+# extension: (kind, mime). The extension always comes from the bytes. md, pdf and html are documents (#84, #1666): the
+# page shows markdown as text it builds itself, opens a PDF in the browser's own viewer, and opens an HTML file as a
+# working page in its own tab.
 ATTACHMENT_TYPES = {
     "png": ("image", "image/png"), "jpg": ("image", "image/jpeg"), "gif": ("image", "image/gif"),
     "webp": ("image", "image/webp"), "mp4": ("video", "video/mp4"), "webm": ("video", "video/webm"),
     "mov": ("video", "video/quicktime"), "md": ("document", "text/markdown; charset=utf-8"),
-    "pdf": ("document", "application/pdf"),
+    "pdf": ("document", "application/pdf"), "html": ("document", "text/html; charset=utf-8"),
 }
 ATTACHMENT_KINDS = ("image", "video", "document")
-ATTACHMENT_NOUNS = {"md": "a markdown file", "pdf": "a PDF"}  # what a refusal calls them
+ATTACHMENT_NOUNS = {"md": "a markdown file", "pdf": "a PDF", "html": "an HTML file"}  # what a refusal calls them
 MIB = 1024 * 1024
-# The owner's limits (r141, #84). Read at call time, so a test patches them instead of writing 100 MB.
+# The owner's limits (r141, #84, #1666). Read at call time, so a test patches them instead of writing 100 MB.
 IMAGE_MAX_BYTES = 10 * MIB
 VIDEO_MAX_BYTES = 100 * MIB
 MARKDOWN_MAX_BYTES = 2 * MIB
 PDF_MAX_BYTES = 25 * MIB
+HTML_MAX_BYTES = 5 * MIB
 STORE_MAX_BYTES = 2048 * MIB
 ATTACHMENT_KEEP_SECONDS = 7 * 86400  # a file stays this long after its agent ends
 MAX_CAPTION_CHARS = 500
@@ -63094,6 +63139,8 @@ def attachment_limit(ext):
         return MARKDOWN_MAX_BYTES
     if ext == "pdf":
         return PDF_MAX_BYTES
+    if ext == "html":
+        return HTML_MAX_BYTES
     return IMAGE_MAX_BYTES if ATTACHMENT_TYPES[ext][0] == "image" else VIDEO_MAX_BYTES
 
 
@@ -63310,27 +63357,42 @@ def detect_type(head):
         return "webm" if ebml_doctype(head) == b"webm" else None
     if head[:5] == b"%PDF-":  # at the very start: a reader allows it later in, but no tool that makes PDFs puts it there
         return "pdf"
+    if html_head(head):
+        return "html"
     return "md" if markdown_head(head) else None  # last: markdown has no magic, so it's whatever is text and none of these
 
 
-# Markdown is UTF-8 text: no NUL, and no control character but tab, line feed, form feed and carriage return. C1
+# Markdown and HTML are UTF-8 text: no NUL, and no control character but tab, line feed, form feed and carriage return. C1
 # controls (U+0080 to U+009F) are out too: they're no text an agent writes, and a terminal acts on some of them.
 MARKDOWN_CONTROL = re.compile(r"[\x00-\x08\x0b\x0e-\x1f\x7f-\x9f]")
-# Text that opens as one of these is a web page or an image in source form, not markdown: svg and html stay refused.
+# Text that opens as one of these is not markdown: html goes to html_head above, while svg and xml stay refused.
 MARKDOWN_NOT = ("<!doctype", "<html", "<svg", "<?xml")
+HTML_HEAD = re.compile(r"^(?:<!doctype\s+html(?=[\s>])|<html(?=[\s>]))", re.I)
+
+
+def _text_head(head):
+    try:
+        text = codecs.getincrementaldecoder("utf-8")("strict").decode(head, final=False)
+    except UnicodeDecodeError:
+        return None
+    if not text or MARKDOWN_CONTROL.search(text):
+        return None
+    return text.lstrip("\ufeff \t\r\n\f")
+
+
+def html_head(head):
+    """Do the first bytes read as an HTML page? Strict UTF-8 text without control characters, opening with
+    `<!doctype html` or `<html`."""
+    stripped = _text_head(head)
+    return stripped is not None and bool(HTML_HEAD.match(stripped))
 
 
 def markdown_head(head):
     """Do the first bytes read as markdown? Strict UTF-8 that may stop part way through a character (the head is cut at a
     fixed size), none of MARKDOWN_CONTROL, and not opening as a document MARKDOWN_NOT names. md_facts checks the
     whole file."""
-    try:
-        text = codecs.getincrementaldecoder("utf-8")("strict").decode(head, final=False)
-    except UnicodeDecodeError:
-        return False
-    if not text or MARKDOWN_CONTROL.search(text):
-        return False
-    return not text.lstrip("﻿ \t\r\n\f")[:16].lower().startswith(MARKDOWN_NOT)
+    stripped = _text_head(head)
+    return stripped is not None and not stripped[:16].lower().startswith(MARKDOWN_NOT)
 
 
 def ebml_vint(data, offset, keep_marker=False):
@@ -63899,20 +63961,20 @@ def pdf_facts(source):
 
 
 STRUCTURE_FACTS = {"png": png_facts, "gif": gif_facts, "jpg": jpeg_facts, "webp": webp_facts, "mp4": iso_facts,
-                   "mov": iso_facts, "webm": webm_facts, "md": md_facts, "pdf": pdf_facts}
+                   "mov": iso_facts, "webm": webm_facts, "md": md_facts, "pdf": pdf_facts, "html": md_facts}
 
 
 def scan_source(source, ext):
-    """(sha256, problem): the whole file hashed, and scanned for markup or script (not markdown: see ATTACHMENT_SCRIPT).
-    Anything but a PDF must carry no PDF header where a reader would find one."""
+    """(sha256, problem): the whole file hashed, and scanned for markup or script (not markdown or html: see
+    ATTACHMENT_SCRIPT). Anything but a PDF must carry no PDF header where a reader would find one."""
     digest, offset, tail = hashlib.sha256(), 0, b""
-    looks = "it reads as markdown" if ext == "md" else "it starts like media"
+    looks = "it reads as markdown" if ext == "md" else "it reads as HTML" if ext == "html" else "it starts like media"
     while offset < source.size:
         chunk = source.read(offset, ATTACHMENT_CHUNK_BYTES)
         if not chunk:
             break
         digest.update(chunk)
-        if ext != "md" and ATTACHMENT_SCRIPT.search(tail + chunk):
+        if ext not in ("md", "html") and ATTACHMENT_SCRIPT.search(tail + chunk):
             return None, f"it holds markup or script, so it's refused even though {looks}"
         tail = (tail + chunk)[-ATTACHMENT_SCAN_OVERLAP:]
         offset += len(chunk)
@@ -63924,8 +63986,8 @@ def scan_source(source, ext):
 
 
 def unknown_type(path):
-    return AttachRefused(f"{os.path.basename(path)} isn't a png, jpeg, gif, webp, mp4, webm, mov, markdown (UTF-8 text) or "
-                         "pdf by its bytes. svg, html and anything else are refused")
+    return AttachRefused(f"{os.path.basename(path)} isn't a png, jpeg, gif, webp, mp4, webm, mov, markdown (UTF-8 text), "
+                         "pdf or html by its bytes. svg and anything else are refused")
 
 
 def open_source(path):
@@ -70555,6 +70617,41 @@ def cmd_log(args):
     return 0
 
 
+POST_TYPES = {"release": "merges, releases and deploys, and a PR that's ready to approve",
+              "test": "tests and checks, running, passed or failed",
+              "review": "review rounds, findings and fixes",
+              "pr": "pushes, and PRs opened",
+              "working": "what an agent is doing now or next",
+              "waiting": "waiting, queued or on hold"}
+POST_ABOUT_MAX_CHARS = 80
+POST_MAX_CHARS = 500
+
+
+def cmd_post(args):
+    """#1665: one status update, for the page's Status tab. An exact repeat of the newest one about the same thing is
+    refused; the same words after something else happened to it are news."""
+    about = one_line_text(args.about, "--about", POST_ABOUT_MAX_CHARS)
+    text = one_line_text(args.text, "the update", POST_MAX_CHARS)
+    warnings = []
+    session_id = require_trakker("posts a status update", warnings=warnings, as_json=args.json)
+    at = iso(now_utc())
+
+    def save(conn):
+        last = conn.execute("SELECT type, text FROM status_posts WHERE about = ? ORDER BY id DESC LIMIT 1",
+                            (about,)).fetchone()
+        if last == (args.type, text):
+            raise QueueRefused(f"that repeats the last update about {about}. Nothing was posted")
+        return conn.execute("INSERT INTO status_posts (at, type, about, text, session_id) VALUES (?, ?, ?, ?, ?)",
+                            (at, args.type, about, text, session_id)).lastrowid
+
+    number = store_write(save)
+    if args.json:
+        out_json({"id": number, "at": at, "type": args.type, "about": about, "text": text, "warnings": warnings})
+    else:
+        out("Posted")
+    return 0
+
+
 def write_log(project, entry):
     """Append one entry to the project's log.md, returning its path. Raises QueueRefused when it can't."""
     directory = os.path.join(project_root(), project)
@@ -74323,15 +74420,24 @@ def update_processes(name):
         return (f"launchctl kickstart -k gui/$(id -u)/{service}" if manager == "launchd"
                 else f"systemctl --user restart {service}")
 
-    there, _pid, _service = update_service(manager, "page", name)
-    if there or update_page_runs(name):
-        def read_page():
-            info = controllers.read_json_object(os.path.join(project_state_dir(name), "ui.json")) or {}
-            return controllers.recorded_sha(info) if update_page_runs(name) else None
+    def page_info():
+        return controllers.read_json_object(os.path.join(project_state_dir(name), "ui.json")) or {}
 
+    there, _pid, _service = update_service(manager, "page", name)
+    shared = not there and controllers.page_service_loaded()  # every project's page is its (#1658): restarted whole
+    if shared and not update_page_runs(name):
+        with as_project(name):
+            expected = page_stop_problem() is None  # a stopped project's page only says so, and never says what it runs
+    else:
+        expected = there or shared
+    if expected or update_page_runs(name):
+        def read_page():
+            return controllers.recorded_sha(page_info()) if update_page_runs(name) else None
+
+        which = "--all" if shared else name
         found.append({"label": f"{name}'s page", "read": read_page, "waits": lambda: None,
-                      "restart": lambda: update_run([os.path.join(_BIN, "maestro-ui-restart"), name]),
-                      "by_hand": f"~/.claude/skills/maestro/bin/maestro-ui-restart {name}"})
+                      "restart": lambda: update_run([os.path.join(_BIN, "maestro-ui-restart"), which]),
+                      "by_hand": f"~/.claude/skills/maestro/bin/maestro-ui-restart {which}"})
 
     there, _pid, forwarder = update_service(manager, "forward", name)
     if there is not False:
@@ -74365,7 +74471,7 @@ def update_restart():
     if problem or not sha:
         err(f"maestro update: nothing was restarted: {problem or 'the version this checkout is at cannot be read'}")
         return UPDATE_ATTENTION
-    left, attention = [], False
+    left, attention, tried = [], False, {}
     for name in names:
         try:
             project_state_dir(name)
@@ -74380,7 +74486,9 @@ def update_restart():
             if not left:
                 out("Restarting what runs older code. This can take a minute.")
                 sys.stdout.flush()
-            worked, why = process["restart"]()
+            if process["by_hand"] not in tried:  # every project's page can be one service's: one restart for them all
+                tried[process["by_hand"]] = process["restart"]()
+            worked, why = tried[process["by_hand"]]
             left.append({**process, "why": None if worked else why})
     deadline = time.monotonic() + UPDATE_CONFIRM_SECONDS
     while left:
@@ -75418,7 +75526,7 @@ WORKER_COMMANDS = (
                "attach --from-id ID --initiative SLUG [--caption TEXT] [--title TEXT]"),
      "when": "To show the owner a file: a screenshot, a recording, a document.",
      "detail": "Takes png, jpg, gif and webp up to 10 MB; mp4, webm and mov up to 100 MB; markdown up to 2 MB; pdf up to "
-               "25 MB, judged by its bytes, never its name. A new file needs --caption (one line, at most 500 characters: "
+               "25 MB; html up to 5 MB, judged by its bytes, never its name. A new file needs --caption (one line, at most 500 characters: "
                "what it shows); --title (one line, at most 120: the heading its turn's files are grouped under) is "
                "optional. --item names the queue item it's for. --initiative SLUG pins the file to the initiative so it "
                "outlives this session; --from-id ID pins an attachment stored already, and keeps its caption and title: "
@@ -77170,6 +77278,7 @@ HELP_GROUPS = (
         ("project", "print, or save, the settings a project uses that its project.json doesn't name"),
         ("history", "create a new project's first, empty history (nothing else makes one)"),
         ("log", "append one line to a project's work log"),
+        ("post", "post one status update to the page's Status tab"),
         ("setup", "the owner's alone, as `! maestro setup`: agents never run it (Tier 3)"),
         ("update", "the owner's alone: update Maestro on this machine, with a copy of its data first"),
     )),
@@ -77619,6 +77728,16 @@ def add_role_commands(commands):
     log.add_argument("--json", action="store_true")
     log.set_defaults(handler=cmd_log)
 
+    post = commands.add_parser("post", help="Trakker posts one status update to the page's Status tab",
+                               formatter_class=argparse.RawDescriptionHelpFormatter,
+                               epilog="types:\n" + "".join(f"  {name:<9} {covers}\n" for name, covers in POST_TYPES.items())
+                               + '\nexample:\n  maestro post --type review --about "#1664" "Review is clean"')
+    post.add_argument("--type", required=True, choices=tuple(POST_TYPES))
+    post.add_argument("--about", required=True, help="the PR, issue or agent it's about")
+    post.add_argument("text", metavar="TEXT", help=f"one line, at most {POST_MAX_CHARS} characters")
+    post.add_argument("--json", action="store_true")
+    post.set_defaults(handler=cmd_post)
+
 
 class GivenOnce(argparse.Action):
     """#558: a flag given twice is refused, never the last one taken. setup's allow rule lets a command starting
@@ -77752,11 +77871,11 @@ def add_queue_commands(commands):
     ref_body.add_argument("--json", action="store_true")
     ref_body.set_defaults(handler=cmd_ref_body)
 
-    attach = commands.add_parser("attach", help="a worker shows the owner an image, video, markdown file or PDF on the "
-                                 "Maestro page, or pins it to an initiative (--initiative SLUG)")
+    attach = commands.add_parser("attach", help="a worker shows the owner an image, video, markdown file, PDF or HTML "
+                                 "page on the Maestro page, or pins it to an initiative (--initiative SLUG)")
     attach.add_argument("file", nargs="?", help=f"png, jpeg, gif or webp up to {whole_size(IMAGE_MAX_BYTES)}; mp4, webm or mov up to "
                         f"{whole_size(VIDEO_MAX_BYTES)}; markdown (UTF-8 text) up to {whole_size(MARKDOWN_MAX_BYTES)}; pdf "
-                        f"up to {whole_size(PDF_MAX_BYTES)}. Judged by its bytes, never its name")
+                        f"up to {whole_size(PDF_MAX_BYTES)}; html up to {whole_size(HTML_MAX_BYTES)}. Judged by its bytes, never its name")
     attach.add_argument("--initiative", metavar="SLUG", help="pin to this initiative so it stays on its card (#1394)")
     attach.add_argument("--from-id", dest="from_id", metavar="ID",
                         help="with --initiative: pin an existing stored attachment id without copying bytes")

@@ -163,6 +163,7 @@ function DocTile({
 }) {
   const { attachmentsStore } = useAppStores();
   const ext = docExt(row);
+  const label = (ext !== null ? DOC_WORDS[ext] : null) ?? "Document";
   return (
     <div className={"tile doc " + (ext ?? "")}>
       {showMeta ? <TileMeta row={row} /> : null}
@@ -174,9 +175,9 @@ function DocTile({
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          title="Open the PDF in a new tab"
+          title={ext === "html" ? "Open the HTML page in a new tab" : "Open the PDF in a new tab"}
         >
-          <span className="ftype">PDF</span>
+          <span className="ftype">{label}</span>
         </a>
       )}
       <div className="bar">
@@ -346,17 +347,19 @@ export function QuestionThumbs({ itemId }: { readonly itemId: string | null }) {
             </div>
           );
         }
-        if (docExt(row) === "pdf") {
+        const ext = docExt(row);
+        if (ext === "pdf" || ext === "html") {
+          const label = DOC_WORDS[ext] ?? ext.toUpperCase();
           return (
             <a
               key={key}
-              className="qt doc"
+              className={"qt doc" + (ext === "html" ? " html" : "")}
               href={url}
               target="_blank"
               rel="noopener noreferrer"
-              title={row.caption || "PDF"}
+              title={row.caption || label}
             >
-              PDF
+              {label}
             </a>
           );
         }

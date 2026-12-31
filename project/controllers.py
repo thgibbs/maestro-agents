@@ -55,8 +55,11 @@ def read_json_object(path):
 
 
 def recorded_sha(data):
-    """The commit a state file says its process started on, or None."""
+    """The commit a state file says its process started on, or None. A page of a page service's (#1658) has the service's
+    commit in its file too, which can be the older one: that's the one to restart for."""
     code = data.get("code") if isinstance(data, dict) else None
+    if isinstance(data, dict) and "service" in data and data["service"] != code:
+        code = data["service"]
     sha = code.get("sha") if isinstance(code, dict) else None
     return sha if isinstance(sha, str) and FULL_SHA.match(sha) else None
 
@@ -130,6 +133,16 @@ def systemd_unit(unit):
     pid = int(shown["MainPID"]) if shown.get("MainPID", "").isdigit() else 0
     # activating with a MainPID: the service runs, and an ExecStartPost step hasn't finished (#829 review)
     return True, pid if pid > 0 and shown.get("ActiveState") in ("active", "activating", "reloading", "deactivating") else None
+
+
+def page_service_loaded():
+    """Whether the one service for every project's page (#1658) is there to run. A page's ui.json can't say: it outlives the
+    service."""
+    if scheduler() == "launchd":
+        return launchd_job("com.maestro.pages")[0] is True
+    loaded, pid = systemd_unit("maestro-pages.service")
+    enabled = loaded and pid is None and run(["systemctl", "--user", "is-enabled", "maestro-pages.service"])
+    return bool(loaded and (pid or enabled and enabled.returncode == 0))
 
 
 def not_running_why(manager, loaded):

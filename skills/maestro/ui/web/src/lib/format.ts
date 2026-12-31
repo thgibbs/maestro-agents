@@ -1,4 +1,4 @@
-export const DOC_WORDS: Readonly<Record<string, string>> = { md: "Markdown", pdf: "PDF" };
+export const DOC_WORDS: Readonly<Record<string, string>> = { md: "Markdown", pdf: "PDF", html: "HTML" };
 
 export function span(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined) return "?";

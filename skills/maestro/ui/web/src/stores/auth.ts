@@ -88,12 +88,23 @@ export function createAuthStore(options: AuthStoreOptions = {}): AuthStore {
   const hist = options.history !== undefined ? options.history : defaultHistory();
   const storage = options.storage !== undefined ? options.storage : defaultStorage();
 
+  const pageEl = options.pageElement !== undefined ? options.pageElement : defaultPageElement();
+  const rawBase =
+    options.dataBase !== undefined
+      ? options.dataBase
+      : pageEl && typeof pageEl.getAttribute === "function"
+        ? pageEl.getAttribute("data-base")
+        : null;
+  const base = parseBase(rawBase);
+  // Projects' pages on one port (#1658) share this storage, and each page has a token of its own.
+  const tokenKey = TOKEN_KEY + base;
+
   let apiToken: MaestroApiToken | null = null;
   const match = TOKEN_HASH_RE.exec(loc.hash || "");
   if (match && match[1]) {
     apiToken = match[1] as MaestroApiToken;
     try {
-      storage?.setItem(TOKEN_KEY, apiToken);
+      storage?.setItem(tokenKey, apiToken);
     } catch {
       /* storage blocked: the token stays in memory */
     }
@@ -108,20 +119,11 @@ export function createAuthStore(options: AuthStoreOptions = {}): AuthStore {
     }
   } else {
     try {
-      apiToken = parseMaestroToken(storage?.getItem(TOKEN_KEY));
+      apiToken = parseMaestroToken(storage?.getItem(tokenKey));
     } catch {
       apiToken = null;
     }
   }
-
-  const pageEl = options.pageElement !== undefined ? options.pageElement : defaultPageElement();
-  const rawBase =
-    options.dataBase !== undefined
-      ? options.dataBase
-      : pageEl && typeof pageEl.getAttribute === "function"
-        ? pageEl.getAttribute("data-base")
-        : null;
-  const base = parseBase(rawBase);
 
   let redirected = false;
   // tailscale serve may strip the mount, so this page answers `/` and `/<project>` too: move to its own address.

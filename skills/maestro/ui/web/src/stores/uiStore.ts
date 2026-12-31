@@ -1,5 +1,6 @@
 import { createAnswerStore } from "./answerStore.ts";
 import { createItemsSeenStore } from "./itemsSeenStore.ts";
+import type { ChatTab } from "./chatStore.ts";
 import type { PageBase } from "../types/branded.ts";
 
 export const SELECT_KEY = "maestro-ui-selected";
@@ -93,6 +94,8 @@ export interface UiSnapshot {
   readonly view: PageView;
   readonly initiative: string | null;
   readonly tabletChat: boolean;
+  /** Which of the chat pane's tabs is open (#1665). */
+  readonly chatTab: ChatTab;
   readonly initiativeKeys: readonly string[];
   readonly selected: string | null;
   readonly drawer: boolean;
@@ -148,7 +151,9 @@ export interface UiStore {
   setInitiatives(keys: readonly string[]): void;
   startInitiatives(): void;
   startListLink(): void;
+  /** Showing the chat opens its Chat tab: what asks for it fills the message box or points at a message. */
   showTabletChat(show: boolean): void;
+  pickChatTab(tab: ChatTab): void;
   openInitiative(slug: string): void;
   backInitiative(): void;
   selectAgentRow(sid: string): void;
@@ -305,6 +310,7 @@ export function createUiStore(config: UiStoreConfig): UiStore {
   let initiative = initiativeHash(readHash());
   let onInitiativesList = readHash() === "#initiatives";
   let tabletChat = readHash() === "#chat";
+  let chatTab: ChatTab = "chat";
   type InitiativeOrigin = { wait?: string | null; id: string; scroll: number; detail: boolean; pane: LeftPaneTab; selected: string | null };
   function initiativeOrigin(slug: string): InitiativeOrigin | null {
     const entry = historyState();
@@ -349,7 +355,7 @@ export function createUiStore(config: UiStoreConfig): UiStore {
     return Object.freeze({
       view,
       selected,
-      initiative, tabletChat, initiativeKeys: Object.freeze([...initiativeKeys]),
+      initiative, tabletChat, chatTab, initiativeKeys: Object.freeze([...initiativeKeys]),
       drawer,
       detail,
       pane,
@@ -465,8 +471,16 @@ export function createUiStore(config: UiStoreConfig): UiStore {
   }
 
   function showTabletChat(show: boolean): void {
-    if (tabletChat === show) return;
+    const nextTab = show ? "chat" : chatTab;
+    if (tabletChat === show && chatTab === nextTab) return;
     tabletChat = show;
+    chatTab = nextTab;
+    emit();
+  }
+
+  function pickChatTab(tab: ChatTab): void {
+    if (chatTab === tab) return;
+    chatTab = tab;
     emit();
   }
 
@@ -862,7 +876,7 @@ export function createUiStore(config: UiStoreConfig): UiStore {
     isPhone,
     chatCovered: () => computeChatCovered(isPhone()),
     pageClass: computePageClass,
-    setInitiatives, startInitiatives, startListLink, showTabletChat, openInitiative, backInitiative,
+    setInitiatives, startInitiatives, startListLink, showTabletChat, pickChatTab, openInitiative, backInitiative,
     selectAgentRow,
     selectAgentByName,
     reconcileVisibleAgents,

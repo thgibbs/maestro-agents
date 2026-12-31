@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { StreamStore } from "../stores/streamStore.ts";
-import { AgentIdentity } from "./AgentIdentity.tsx";
+import { AgentIdentity, AgentPortrait } from "./AgentIdentity.tsx";
 import { useAppStores } from "./AppContext.tsx";
 
 function trakkerName(streamStore: StreamStore): string {
@@ -16,6 +16,14 @@ export function useTrakkerName(): string {
 /** Maestro's own words with Trakker called by the chosen name. Never for what a person or an agent wrote. */
 export function withName(text: string, name: string): string {
   return text.replace(/\bTrakker\b/g, () => name);
+}
+
+/** The same picture or emoji without its card, which is a button and can't sit inside a tab. */
+export function TrakkerPortrait() {
+  const { streamStore } = useAppStores();
+  const trakker = useSyncExternalStore(streamStore.subscribe, () => streamStore.getSnapshot().state?.trakker);
+  if (!trakker?.emoji) return null;
+  return <AgentPortrait agent={{ nickname: trakker.name, emoji: trakker.emoji, image_url: trakker.image_url ?? null }} />;
 }
 
 /** A chosen name's picture or emoji, with its card. Nothing while Trakker goes by its own name. */

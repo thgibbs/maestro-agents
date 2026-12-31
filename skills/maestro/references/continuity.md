@@ -305,6 +305,19 @@ carrying a peer message is refused. Append-only, under `log.md.lock`, never thro
 
 `--json`: `path`, `project`, `kind`, `at`, `entry`, `line`.
 
+## `maestro post`
+
+```
+maestro post --type release|test|review|pr|working|waiting --about WHAT TEXT [--json]
+```
+
+Posts one status update to the page's Status tab (#1665); [Chat and Status](../SKILL.md#chat-and-status) says what goes
+there. `--about` is the PR, issue or agent, at most 80 characters, and `TEXT` is one line, at most 500, both redacted. A post
+with the same type and words as the newest one about the same thing is refused (exit 2). Posts are kept in `maestro.db`,
+so a `/clear` loses none.
+
+`--json`: `id`, `at`, `type`, `about`, `text`, `warnings`.
+
 ## `maestro checkpoint`
 
 ```

@@ -48,6 +48,7 @@ import data
 import maestro_lib
 import owner_forward
 import photos
+import page_service
 import page_watchdog
 import project_tools
 import self_update
@@ -127,6 +128,14 @@ SECURITY_HEADERS = (
 # A media response (GET /api/attachment/<id>) carries these instead: the file is never a document that can run anything.
 MEDIA_SECURITY_HEADERS = (
     ("Content-Security-Policy", "sandbox; default-src 'none'"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "no-referrer"),
+    ("X-Content-Type-Options", "nosniff"),
+    ("Cross-Origin-Resource-Policy", "same-origin"),
+)
+# An HTML attachment (GET /api/attachment/<sha256>.html) opens as a working page (#1666): no CSP so its own styles,
+# scripts and external libraries (e.g. a chart CDN) run freely.
+HTML_ATTACHMENT_HEADERS = (
     ("X-Frame-Options", "DENY"),
     ("Referrer-Policy", "no-referrer"),
     ("X-Content-Type-Options", "nosniff"),
@@ -243,7 +252,7 @@ API_ROUTES = frozenset(("/api/open-items/source", "/api/open-items/history", "/a
                         "/api/stats", "/api/id", "/api/engagement", "/api/chat",
                         "/api/send", "/api/cancel", "/api/engagement/note", "/api/initiative", "/api/initiative/note",
                         INITIATIVE_ATTACHMENT_UPLOAD, "/api/initiative/attachment/remove",
-                        "/api/unblock", "/api/urgent/seen", "/api/writes/dismiss",
+                        "/api/unblock", "/api/urgent/seen", "/api/chat/seen", "/api/writes/dismiss",
                         "/api/settings", "/api/trakker/restart", "/api/trakker/restart/dismiss", "/api/trakker/start",
                         "/api/self-update", "/api/self-update/dismiss", "/api/tools/run", PHOTO_UPLOAD))
 
@@ -1026,6 +1035,30 @@ def route_path(path, prefix):
     return path, None
 
 
+def own_path(raw, prefix, project, tailnet):
+    """Whether a page of a service's (#1658) answers this path, as it came: / (the first project's page), its own prefix's,
+    or a call to its own controller, which only a tailnet page makes."""
+    call = re.fullmatch(TRAIN_API_PATTERN, route_path(raw, prefix)[0])
+    if call:
+        return tailnet is not None and train_mount(project)[0] == TRAIN_MOUNT_DEFAULT.format(name=call[1])
+    return raw in ("/", prefix) or raw.startswith(prefix + "/")
+
+
+def served_projects():
+    """What a page service serves (#1658): (every project's name, {page_mount: name}), or None when the list can't be read.
+    A mount two projects name is neither's, as for mount_state."""
+    try:
+        os.listdir(maestro_lib.train_projects_dir())
+    except FileNotFoundError:
+        return [], {}
+    except OSError:
+        return None
+    names = project_names()
+    mounts = [(train_mount(name)[0], name) for name in names]
+    every = [mount for mount, _ in mounts]
+    return names, {mount: name for mount, name in mounts if mount and every.count(mount) == 1}
+
+
 def page_html(prefix):
     """index.html, its own files under the prefix and the prefix on <body data-base>, where app.js reads it."""
     with open(os.path.join(STATIC_DIR, "index.html"), "rb") as handle:
@@ -1042,7 +1075,8 @@ def page_html(prefix):
 class App:
     def __init__(self, maestro_override=None, token=None, port=DEFAULT_PORT, sender_interval=2.0, tailnet=None,
                  train_mount=None, train_mount_problem=NO_MOUNT, project=None, scratch_page=None,
-                 bundle_mode=None):
+                 bundle_mode=None, shared=False):
+        self.shared = shared  # one of a page service's (#1658): it answers its own project's paths only
         self.bundle_mode = bundle_mode or os.environ.get("MAESTRO_UI_BUNDLE_MODE") or DEFAULT_BUNDLE_MODE
         self.supervisor_pid = os.getpid()
         self.status_project = project or maestro_lib.project()
@@ -1082,7 +1116,7 @@ class App:
         # switcher links to every project's. Loopback mode keeps the page at / and shows no switcher: another project's
         # page is on another port there.
         self.project = project
-        self.prefix = "/" + project if tailnet is not None and project is not None else None
+        self.prefix = "/" + project if (tailnet is not None or shared) and project is not None else None
         # The page's to call, never this server's: passed on in /api/state, and only a mount that passes mount_problem.
         self.train_mount = train_mount if train_mount is not None and mount_problem(train_mount) is None else None
         self.live_train_mount = live_train_mount() if tailnet else None
@@ -2664,7 +2698,7 @@ class App:
                            found=maestro is not None or status is None)
         page_state = maestro_lib.page_state_read()
         trakker = self.trakker_view()
-        projects = sorted({*project_names(), self.project}) if self.prefix else []
+        projects = sorted({*project_names(), self.project}) if self.prefix and self.tailnet else []
         return {"now": iso_now(), "top": top, "mode": "tailnet" if self.tailnet else "loopback",
                 "live_train_mount": self.live_train_mount,
                 "train_mount": self.train_mount, "train_mount_problem": self.train_mount_problem,
@@ -2717,6 +2751,18 @@ class App:
             return 500, {"error": f"couldn't save seen alerts: {error}"}
         self.publish()
         return 200, {"ok": True, "urgent_seen": seen}
+
+    def save_tab_seen(self, body):
+        """POST /api/chat/seen {tab, mark}: how far the owner has seen Chat or Status, for every device (#1665)."""
+        tab, mark = body.get("tab"), body.get("mark")
+        if tab not in ("chat", "status") or type(mark) is not int or not 0 < mark < 2 ** 53:
+            return 400, {"error": "expected a tab, chat or status, and a positive whole number"}
+        try:
+            seen = maestro_lib.page_tab_seen_save(tab, mark)
+        except Exception as error:
+            return 500, {"error": f"couldn't save what's been seen: {error}"}
+        self.publish()
+        return 200, {"ok": True, "tab_seen": seen}
 
     def save_dismissed_writes(self, body):
         """POST /api/writes/dismiss {mount, ids: [str|int]} or {mount, id}: persist dismissed writes in maestro.db (#925)."""
@@ -2827,7 +2873,17 @@ class App:
             events.append(event)
         return events
 
-    def chat_view(self, after):
+    def chat_view(self, after, posts_after=0):
+        """The chat pane's two tabs: the conversation (conversation_view), then the status updates after id `posts_after`
+        and how far each tab has been seen (#1665), which don't depend on a live session."""
+        status = maestro_lib.page_status_read(posts_after)
+        return {**self.conversation_view(after), "posts": status["posts"], "tab_seen": status["tab_seen"]}
+
+    def answering(self, maestro):
+        """Trakker is working on something the owner wrote, not on an automatic update (#1665)."""
+        return maestro.get("state") == "working" and self.chat.answering
+
+    def conversation_view(self, after):
         with self.lock:
             maestro = self.maestro or {}
             how = self.maestro_how
@@ -2839,7 +2895,7 @@ class App:
             if not maestro or maestro["session_id"] != sid:
                 if maestro and not unavailable and not loaded and seq == 0:
                     return self.with_photos({"seq": 0, "order": [], "entries": [], "loading": True,
-                                             "working": maestro.get("state") == "working", "outbox": self.sender.view(),
+                                             "working": self.answering(maestro), "outbox": self.sender.view(),
                                              "boot": self.boot, "session_id": maestro.get("session_id")}, ())
                 unavailable = "managed chat unavailable, waiting for a verified session"
         elif not unavailable and not discovery_pending and how is not None and not (chat.maestro_target(maestro) or {}).get("transcript_path"):
@@ -2849,11 +2905,11 @@ class App:
         if unavailable:
             # bin/maestro lost clean or command_of: no conversation rows at all, never unredacted ones.
             return self.with_photos({"seq": 0, "order": [], "entries": [], "unavailable": unavailable,
-                                     "working": maestro.get("state") == "working", "outbox": self.sender.view(),
+                                     "working": self.answering(maestro), "outbox": self.sender.view(),
                                      "boot": self.boot, "session_id": maestro.get("session_id")}, ())
         # The snapshot first, then the outbox shown against its mark: a send is one bubble, pending or received (#89).
         view, mark, everything = self.chat.read_snapshot(after)
-        view["working"] = maestro.get("state") == "working"
+        view["working"] = self.answering(maestro)
         view["outbox"] = self.sender.view(mark)
         view["boot"] = self.boot
         return self.with_photos(view, everything)
@@ -2923,6 +2979,9 @@ def make_handler(app):
             problem = request_problem(method, path, self.headers, app.token, app.port, app.tailnet, parts.query)
             if problem:
                 self._send(problem[0], {"error": problem[1]})
+                return None
+            if getattr(app, "shared", False) and not own_path(parts.path, app.prefix, app.project, app.tailnet):
+                self._send(404, {"error": "not found"})
                 return None
             if redirect:
                 self.send_response(308)
@@ -3030,7 +3089,8 @@ def make_handler(app):
                 req_boot = (query.get("boot") or [""])[0]
                 if req_boot and req_boot != app.boot:
                     after = 0
-                self._send(200, app.chat_view(after))
+                posts = (query.get("posts") or [""])[0]  # sent only by a page that has some (#1665)
+                self._send(200, app.chat_view(after, **({"posts_after": int(posts)} if re.fullmatch("[0-9]{1,15}", posts) else {})))
             else:
                 self._send(404, {"error": "not found"})
 
@@ -3070,10 +3130,12 @@ def make_handler(app):
                 fd, size, mime = opener(attachment_id)
             except MediaRefused as refused:
                 return self._send(refused.status, refused.body)
+            sec_headers = (HTML_ATTACHMENT_HEADERS if opener is open_attachment and mime == "text/html; charset=utf-8"
+                           else MEDIA_SECURITY_HEADERS)
             try:
                 wanted = parse_range(self.headers.get("Range"), size)
                 if wanted == "unsatisfiable":
-                    self.security_headers = MEDIA_SECURITY_HEADERS
+                    self.security_headers = sec_headers
                     self.send_response(416)
                     self.send_header("Content-Range", f"bytes */{size}")
                     self.send_header("Content-Length", "0")
@@ -3081,7 +3143,7 @@ def make_handler(app):
                     self.end_headers()
                     return
                 start, end = wanted if wanted else (0, size - 1)
-                self.security_headers = MEDIA_SECURITY_HEADERS
+                self.security_headers = sec_headers
                 self.send_response(206 if wanted else 200)
                 self.send_header("Content-Type", mime)
                 self.send_header("Content-Length", str(end - start + 1))
@@ -3176,6 +3238,10 @@ def make_handler(app):
                 with app.jobs.running(time.monotonic() + MAESTRO_TIMEOUT_SECONDS):
                     answer = app.save_urgent_seen(body)
                 return self._send(*answer)
+            if path == "/api/chat/seen":
+                with app.jobs.running(time.monotonic() + MAESTRO_TIMEOUT_SECONDS):
+                    answer = app.save_tab_seen(body)
+                return self._send(*answer)
             if path == "/api/writes/dismiss":
                 with app.jobs.running(time.monotonic() + MAESTRO_TIMEOUT_SECONDS):
                     answer = app.save_dismissed_writes(body)
@@ -3232,7 +3298,9 @@ def write_ui_json(app, url):
             json.dump({"url": url, "port": app.port, "token": None if app.tailnet else app.token, "pid": app.supervisor_pid,
                        "page_pid": os.getpid(), "project": app.status_project,
                        "started_at": iso_now(), "mode": "tailnet" if app.tailnet else "loopback",
-                       "owner": app.tailnet.owner if app.tailnet else None, "code": STARTED_CODE.get("code")}, handle)
+                       "owner": app.tailnet.owner if app.tailnet else None, "code": STARTED_CODE.get("code"),
+                       # The page service's own commit (#1658): its pages can be newer, started again after an update.
+                       **({"service": STARTED_CODE.get("service")} if app.shared else {})}, handle)
             handle.write("\n")
         os.replace(temp, os.path.join(directory, "ui.json"))
     except BaseException:
@@ -3286,6 +3354,8 @@ def launch_parser():
     parser.add_argument("--check-watchdog", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--maestro", help="Maestro's session: an id, an id prefix of 8+, or a nickname")
+    parser.add_argument("--every-project", action="store_true",
+                        help="serve every project's page on this one port, each under /NAME (#1658)")
     parser.add_argument("--open", action="store_true", help="open the page in the browser")
     parser.add_argument("--tailnet", action="store_true",
                         help="serve behind tailscale serve: every request needs --owner's login, no token")
@@ -3307,12 +3377,24 @@ def launch_parser():
 
 
 class PageServer(ThreadingHTTPServer):
-    """HTTPServer looks its address's name up between taking the port and listening. The page never uses the name, and a Mac
+    """The page's HTTP server, on a port of its own, or on the connections a page service hands it (#1658).
+
+    HTTPServer looks its address's name up between taking the port and listening. The page never uses the name, and a Mac
     can take longer over it than the watchdog waits, so the page never came up (#1624)."""
 
     def server_bind(self):
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
+
+    def __init__(self, port, handler, connections=None):
+        super().__init__(("127.0.0.1", port), handler, bind_and_activate=connections is None)
+        self.handed = connections is not None
+        if self.handed:
+            self.socket.close()
+            self.socket, self.server_address = connections, ("127.0.0.1", port)
+
+    def get_request(self):
+        return page_service.take(self.socket) if self.handed else super().get_request()
 
 
 class HistoryFound(Exception):
@@ -3324,9 +3406,10 @@ class StoppedPage:
     It keeps the watchdog's pulse, and ends once the project can start, so that the supervisor starts the real page."""
     CHECK_SECONDS = 5
 
-    def __init__(self, problem, channel, project, port, tailnet):
+    def __init__(self, problem, channel, project, port, tailnet, connections=None):
         self.problem, self.channel, self.tailnet, self.port = problem, channel, tailnet, port
-        self.prefix = "/" + project if tailnet is not None else None
+        self.connections, self.project = connections, project
+        self.prefix = "/" + project if tailnet is not None or connections else None
         self.token = secrets.token_urlsafe(32)
         self.last_pulse = 0.0
         self.published_at = self.checked_at = time.monotonic()
@@ -3360,6 +3443,8 @@ class StoppedPage:
                 refused = request_problem(self.command, path, self.headers, page.token, page.port, page.tailnet, parts.query)
                 if refused:
                     code, words = refused
+                elif page.connections and not own_path(parts.path, page.prefix, page.project, page.tailnet):
+                    refused = code, words = 404, "not found"
                 else:
                     code, words = 503, page.problem or "Maestro is starting"
                 if refused or path.startswith("/api/"):
@@ -3384,7 +3469,7 @@ class StoppedPage:
     def serve(self):
         """The exit status: 3 once the project can start, which its supervisor answers with a new page."""
         try:
-            server = PageServer(("127.0.0.1", self.port), self.handler())
+            server = PageServer(self.port, self.handler(), self.connections)
         except OSError as error:
             sys.stderr.write(f"maestro-ui: can't listen on 127.0.0.1:{self.port}: {error}\n")
             return 2
@@ -3396,15 +3481,75 @@ class StoppedPage:
             server.serve_forever()
         except HistoryFound:
             return 3
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, page_service.ServiceGone):
             pass
         finally:
             server.server_close()
         return 0
 
 
+def tailnet_from(args):
+    """(the Tailnet these flags ask for or None, what's wrong with them or None)."""
+    if not args.tailnet:
+        if args.owner or args.host or args.public_port is not None:
+            return None, "--owner, --host and --public-port are for --tailnet mode"
+        return None, None
+    hosts = [h.strip() for h in args.host if h.strip()]
+    if not args.owner or not hosts:
+        return None, "--tailnet needs --owner LOGIN and at least one --host HOSTNAME[:PORT]"
+    if any(header_host(h)[0] is None for h in hosts):
+        return None, "a --host must be a host name, optionally with :PORT"
+    if args.public_port is not None and not 0 < args.public_port < 65536:
+        return None, "--public-port must be a port number"
+    tailnet = Tailnet(args.owner, hosts, args.public_port)
+    return tailnet, tailnet.url_problem()
+
+
+def bundle_problem(mode):
+    """Why the page's built app can't be served, or None."""
+    if mode == "release":
+        try:
+            read_bundle("release")
+        except (OSError, ValueError) as error:
+            return str(error)
+    return None
+
+
+def page_arguments(args, port):
+    """The flags every page of a page service gets from the service's own (#1658), as parsed."""
+    words = ["--port", str(port), *(["--bundle-mode", args.bundle_mode] if args.bundle_mode else [])]
+    if args.tailnet:
+        words += ["--tailnet", f"--owner={args.owner}", *(f"--host={host}" for host in args.host)]
+        words += [f"--public-port={args.public_port}"] if args.public_port is not None else []
+    return words
+
+
+def page_service_problem(args):
+    """Why a page service can't have these flags, or None: what would stop every page, said before any is started."""
+    for given, flag in ((args.project, "--project"), (args.train_mount, "--train-mount"), (args.maestro, "--maestro"),
+                        (args.open, "--open"), (args.check_watchdog, "--check-watchdog")):
+        if given:
+            return f"{flag} is for one project's page, not --every-project"
+    if not 0 < args.port < 65536:
+        return "--every-project needs a --port from 1 to 65535"
+    return tailnet_from(args)[1] or bundle_problem(args.bundle_mode)
+
+
+def serve_every_project(args, launcher):
+    """The page service (#1658): the same settings for every page, and --project for each."""
+    if problem := page_service_problem(args):
+        sys.stderr.write(f"maestro-ui: {problem}\n")
+        return 2
+    os.environ[page_service.SERVICE_CODE] = json.dumps(maestro_lib.head_commit(__file__))
+    each = page_arguments(args, args.port)
+    return page_service.run(args.port, served_projects,
+                            lambda name: [sys.executable, launcher, *each, "--project", name])
+
+
 def main(argv=None, *, launcher=None):
     args = launch_parser().parse_args(argv)
+    if args.every_project:
+        return serve_every_project(args, launcher)
     if args.project is not None:
         if not PROJECT_NAME.fullmatch(args.project):
             sys.stderr.write(f"maestro-ui: --project {json.dumps(args.project)} isn't a project name "
@@ -3426,26 +3571,11 @@ def main(argv=None, *, launcher=None):
     mount, mount_why = train_mount(args.project, args.train_mount)
     if mount_why and (args.project is not None or args.train_mount is not None):
         sys.stderr.write(f"maestro-ui: no release controller on the page: {mount_why}\n")
-    tailnet = None
-    if args.tailnet:
-        hosts = [h.strip() for h in args.host if h.strip()]
-        if not args.owner or not hosts:
-            sys.stderr.write("maestro-ui: --tailnet needs --owner LOGIN and at least one --host HOSTNAME[:PORT]\n")
-            return 2
-        if any(header_host(h)[0] is None for h in hosts):
-            sys.stderr.write("maestro-ui: a --host must be a host name, optionally with :PORT\n")
-            return 2
-        if args.public_port is not None and not 0 < args.public_port < 65536:
-            sys.stderr.write("maestro-ui: --public-port must be a port number\n")
-            return 2
-        tailnet = Tailnet(args.owner, hosts, args.public_port)
-        problem = tailnet.url_problem()
-        if problem:
-            sys.stderr.write(f"maestro-ui: {problem}\n")
-            return 2
-    elif args.owner or args.host or args.public_port is not None:
-        sys.stderr.write("maestro-ui: --owner, --host and --public-port are for --tailnet mode\n")
+    tailnet, problem = tailnet_from(args)
+    if problem:
+        sys.stderr.write(f"maestro-ui: {problem}\n")
         return 2
+    connections = page_service.inherited()
     stopped = maestro_lib.stop_problem()
     # Both upgrade_store and the first status read can erase pre-29 staged assignments.
     try:
@@ -3469,8 +3599,9 @@ def main(argv=None, *, launcher=None):
                           **({"stopped": stopped} if stopped else {})}), flush=True)
         return 0
     if stopped:
-        return StoppedPage(stopped, channel, project, args.port, tailnet).serve()
+        return StoppedPage(stopped, channel, project, args.port, tailnet, connections).serve()
     STARTED_CODE["code"] = maestro_lib.head_commit(__file__)
+    STARTED_CODE["service"] = json.loads(os.environ.pop(page_service.SERVICE_CODE, "null"))
     lock_fd = take_instance_lock()
     if lock_fd is None:
         sys.stderr.write("maestro-ui: another maestro-ui is running (its address is in ui.json)\n")
@@ -3480,16 +3611,15 @@ def main(argv=None, *, launcher=None):
         sys.stderr.write(f"maestro-ui: couldn't upgrade maestro.db: {problem}\n")
         if version is not None and int(version) < 31:
             return 2
-    if args.bundle_mode == "release":
-        try:
-            read_bundle("release")
-        except (OSError, ValueError) as error:
-            sys.stderr.write(f"maestro-ui: {error}\n")
-            return 2
+    problem = bundle_problem(args.bundle_mode)
+    if problem:
+        sys.stderr.write(f"maestro-ui: {problem}\n")
+        return 2
     app = App(maestro_override=args.maestro, port=args.port, tailnet=tailnet, train_mount=mount,
-              train_mount_problem=mount_why, project=args.project, bundle_mode=args.bundle_mode)
+              train_mount_problem=mount_why, project=args.project, bundle_mode=args.bundle_mode,
+              shared=connections is not None)
     try:
-        server = PageServer(("127.0.0.1", args.port), make_handler(app))
+        server = PageServer(args.port, make_handler(app), connections)
     except OSError as error:
         sys.stderr.write(f"maestro-ui: can't listen on 127.0.0.1:{args.port}: {error}\n")
         return 2
@@ -3500,7 +3630,7 @@ def main(argv=None, *, launcher=None):
     if tailnet:
         url = tailnet.url() + (app.prefix[1:] + "/" if app.prefix else "")  # the page's own address, under its mount
     else:
-        url = f"http://127.0.0.1:{app.port}/#t={app.token}"
+        url = f"http://127.0.0.1:{app.port}{app.prefix or ''}/#t={app.token}"
     write_ui_json(app, url)
     if tailnet:
         sys.stderr.write(f"maestro-ui: tailnet mode on 127.0.0.1:{app.port}, owner {tailnet.owner}, "
@@ -3515,7 +3645,7 @@ def main(argv=None, *, launcher=None):
         webbrowser.open(url)
     try:
         server.serve_forever()
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, page_service.ServiceGone):
         pass
     finally:
         app.stop_all()

@@ -10,7 +10,11 @@ build step or Node on the client).
 ~/.claude/skills/maestro/bin/maestro-ui [--port N] [--maestro SESSION] [--open]
 ~/.claude/skills/maestro/bin/maestro-ui --tailnet --owner LOGIN --host HOSTNAME[:PORT] [--host ...] [--public-port N] [--port N]
     [--project NAME | --train-mount PATH]
+~/.claude/skills/maestro/bin/maestro-ui --every-project --port N [--tailnet ...]
 ```
+
+`--every-project` serves the page of every project on this computer from one port. It's how a computer normally runs
+them, as [one service](docs/operations.md#one-service-for-every-projects-page). The rest of this page is about one project's page.
 
 **Loopback mode** (the default) prints `http://127.0.0.1:PORT/#t=TOKEN` and writes the same to `ui.json` in the
 state folder (mode 600). Open that URL; the page keeps the token in `sessionStorage` and drops it from the address bar.

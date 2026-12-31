@@ -75,9 +75,19 @@ button:disabled,input:disabled,textarea:disabled,select:disabled{cursor:not-allo
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;min-height:0}
 .list{display:flex;flex-direction:column}.scroll{overflow:auto;flex:1}
 .list .hd,.chat .hd{padding:10px 14px;font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.05em;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:8px}
-.chat .hd .hs{text-transform:none;letter-spacing:0}
-.chat .hd>span:has(.identity){display:flex;align-items:center;gap:6px}
-.chat .hd .identity,.chat .hd .identity-trigger{width:32px;height:32px;margin:-6px 0}
+/* #1671: tabs along the panel's top edge. The open one covers the header's bottom border, so it joins the messages below. */
+.chat .hd{padding:7px 14px 0;background:var(--grybg)}
+.chattabs{display:flex;flex:1;min-width:0;gap:4px;margin-bottom:-1px}
+.chattabs button{min-height:34px;border:1px solid var(--line);border-top-width:2px;border-radius:8px 8px 0 0;background:transparent;color:var(--mute);font:inherit;font-size:13px;font-weight:560;padding:4px 18px}
+/* A long name is cut short before it can push Status off. */
+.chattabs button:first-child{min-width:0}.chattabs button:last-child{flex:none}
+.tabname{position:relative;display:inline-flex;align-items:center;gap:6px;max-width:100%;vertical-align:middle}
+.tabtext{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chattabs .identity,.chattabs .identity img{width:24px;height:24px}
+.chattabs button:hover{color:var(--ink);background:var(--panel)}.chattabs button:active{color:var(--acc)}#chattabs button:focus-visible{outline-offset:-4px}
+.chattabs button[aria-pressed=true]{border-color:var(--acc) var(--line) var(--soft);background:var(--soft);color:var(--ink);font-weight:650}
+/* The dot sits in the tab's side padding, so its coming or going never changes a width. */
+.newdot{position:absolute;left:100%;top:50%;width:8px;height:8px;border-radius:50%;background:var(--acc);margin:-4px 0 0 4px}
 .ag{padding:11px 14px;border-bottom:1px solid var(--line);cursor:pointer;position:relative}
 .ag:hover{background:var(--soft)}
 .ag:active{background:var(--accbg)}
@@ -159,8 +169,14 @@ button:disabled,input:disabled,textarea:disabled,select:disabled{cursor:not-allo
 .src{font:11px ui-monospace,Menlo,monospace;color:var(--src);margin-left:6px;text-transform:none;letter-spacing:0}
 .chat{display:flex;flex-direction:column}
 .log{flex:1;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:9px;background:var(--soft)}
+.chat>[hidden]{display:none}
+.statuslog{flex:1;overflow:auto;padding:4px 14px 12px;background:var(--soft)}
+.statuslog .day{text-align:center;padding:10px 0 6px}
+.stpost{display:grid;grid-template-columns:62px minmax(0,1fr) auto;column-gap:10px;align-items:baseline;padding:7px 0;border-bottom:1px solid var(--line);font-size:13px;line-height:1.4}
+.sttype{justify-self:start;font-size:11.5px;line-height:18px;padding:0 6px;border-radius:4px;background:var(--grybg);color:var(--gry);font-weight:600}
+.sttext{overflow-wrap:anywhere}.stpost time{font-size:10.5px;color:var(--mute)}
 .day{align-self:center;font-size:11px;color:var(--mute)}
-.msg{max-width:88%;min-width:0;padding:8px 11px;border-radius:12px;font-size:13px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg{max-width:calc(100% - 32px);min-width:0;padding:8px 11px;border-radius:12px;font-size:13px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere}
 .msg .ts{display:block;font-size:10.5px;color:var(--mute);margin-top:3px;white-space:normal}
 .msg code{font:12px ui-monospace,Menlo,monospace;background:rgba(127,127,127,.14);padding:0 3px;border-radius:3px}
 .msg .codeblk{display:flex;flex-direction:column;margin:4px 0;background:rgba(127,127,127,.16);border-radius:6px;min-width:0}
@@ -180,7 +196,7 @@ button:disabled,input:disabled,textarea:disabled,select:disabled{cursor:not-allo
 .me.pending{opacity:.72;border:1px dashed var(--acc);background:var(--accbg);color:var(--ink)}.me.pending .ts{color:var(--mute)}
 .me.stuck{opacity:1;border:1px solid var(--red);background:var(--redbg);color:var(--ink)}
 .me .act{margin-left:8px;font-size:11px;border:1px solid currentColor;border-radius:5px;background:transparent;color:inherit;padding:0 6px}.me .act:hover{background:var(--soft)}.me .act:active{transform:translateY(.5px)}
-.mae{align-self:flex-start;background:var(--panel);border:1px solid var(--line);border-bottom-left-radius:4px}
+.mae{align-self:stretch;max-width:none;background:var(--panel);border:1px solid var(--line);border-bottom-left-radius:4px}
 .mae .who{font-weight:650;color:var(--acc);font-size:11.5px;display:block;margin-bottom:2px}
 .mae .who:has(.identity){display:flex;align-items:center;gap:6px;font-size:13px}
 .mae .who .identity,.mae .who .identity-trigger{width:36px;height:36px}
@@ -188,7 +204,7 @@ button:disabled,input:disabled,textarea:disabled,select:disabled{cursor:not-allo
 .shell .who{font:650 11.5px/1.4 system-ui,sans-serif;color:var(--mute);display:block;margin-bottom:2px}
 .push{align-self:stretch;display:flex;gap:8px;align-items:flex-start;font-size:12px;padding:6px 10px;border-radius:8px;border:1px dashed var(--line);background:var(--panel);color:var(--body)}
 .push.urgent{border:1px solid var(--urg);border-left-width:4px;background:var(--urgbg);color:var(--urgink)}.push.urgent .tm{color:var(--urgtm)}
-.msg.flash{outline:2px solid var(--acc);outline-offset:2px}.push.flash{outline:2px solid var(--acc);outline-offset:2px}.push.ln{border-color:var(--lnline);background:var(--grybg)}
+.msg.flash{outline:2px solid var(--acc);outline-offset:2px}.push.flash{outline:2px solid var(--acc);outline-offset:2px}
 .push .tt{flex:1;overflow-wrap:anywhere}.push .tm{color:var(--mute);font-size:10.5px;flex:none}
 .typing{align-self:flex-start;font-size:12px;color:var(--mute);font-style:italic}
 .cmpw{position:relative;border-top:1px solid var(--line);padding:10px 12px 12px;background:var(--panel)}
@@ -533,6 +549,7 @@ body{display:flex;flex-direction:column;height:100vh}
 .tile.doc .bar a,.tile.doc .bar button{display:inline-flex;align-items:center;padding:3px 8px;color:var(--acc)}.tile.doc .bar svg{display:block}
 .tile.doc .face{display:grid;place-items:center;height:150px;border-radius:5px;background:var(--grybg);text-decoration:none}
 .tile.doc .ftype{font-weight:700;font-size:20px;letter-spacing:.06em;color:var(--red);border:2px solid currentColor;border-radius:4px;padding:8px 12px;background:var(--panel)}
+.tile.doc.html .ftype{color:var(--acc)}
 .tile.doc .mdpre{height:150px;overflow:hidden;font-size:11px;line-height:1.35;background:var(--panel);border-radius:5px;padding:4px 7px;
   -webkit-mask-image:linear-gradient(to bottom,#000 72%,transparent);mask-image:linear-gradient(to bottom,#000 72%,transparent)}
 .mdwait{font-size:12px;color:var(--mute);padding:8px 2px}
@@ -554,6 +571,7 @@ body{display:flex;flex-direction:column;height:100vh}
 .lbdoc .mdclip{font-size:12px;color:var(--mute);border-top:1px solid var(--line);padding-top:8px}
 .lbdoc .mdclip a{color:var(--acc)}
 .qthumbs .qt.doc{font-weight:700;font-size:11px;letter-spacing:.05em;color:var(--red);text-decoration:none;cursor:pointer;background:var(--panel)}
+.qthumbs .qt.doc.html{color:var(--acc)}
 #lbclose{position:fixed;top:12px;right:12px;display:grid;place-items:center;width:44px;height:44px;padding:0;border-radius:50%;border:1px solid var(--lnline);background:var(--panel);color:var(--ink);font:400 26px/1 -apple-system,"SF Pro Text",Inter,sans-serif;z-index:21}
 #lbclose:hover{background:var(--line)}#lbclose:active{transform:scale(.95)}#lbclose:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 /* Phone layout: chat primary, drawer and full-screen detail overlay driven by #page classes (drawer-open, detail-open), layered below modals (10) and lightbox (20). */
@@ -565,7 +583,9 @@ body{display:flex;flex-direction:column;height:100vh;height:100dvh}
 #lspop .popcard,#toolpop .popcard{width:100%;height:100%;max-height:none;border:0;border-radius:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
 .sec h3 .lspopbtn::after{content:"";position:absolute;inset:-11px}
 .top{flex-wrap:wrap;gap:6px 8px;padding:8px 10px;min-height:52px}
-.top h1,.chat .hd,.list .hd .hsort{display:none}
+.top h1,.list .hd .hsort{display:none}
+.chat .hd{padding:6px 10px 0}.chattabs button:is(:first-child,:last-child){flex:1 1 0;min-height:44px;padding:0 14px;font-size:14px}
+.statuslog{padding:2px 12px 12px}
 .top .right{margin-left:0;white-space:normal}
 .top-status{flex-basis:100%}
 .top .pill{white-space:normal;min-width:0}
@@ -595,7 +615,6 @@ body{overflow-y:auto}
 .grid{display:flex;flex-direction:column;padding:0;gap:0;height:auto;flex:1;min-height:260px}
 .chat{flex:1;height:auto;min-height:0;border:0;border-radius:0;border-top:1px solid var(--line)}
 .train:not([hidden])~.grid .chat,.releases~.grid .chat{margin-top:8px}
-.msg{max-width:92%}
 .cmpw{padding:8px 10px calc(10px + env(safe-area-inset-bottom))}
 .cmp textarea{height:48px}.cmp button{width:64px;min-height:44px}.cmp .attach{width:44px}
 .mentions{left:62px;max-width:calc(100% - 72px);max-height:min(200px,35vh)}.mentions li{padding:11px 14px;font-size:15px}

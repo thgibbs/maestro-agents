@@ -11,7 +11,8 @@ Entries, in transcript order:
   shell  - a `!` command's output, from its <bash-stdout>/<bash-stderr> row: unescaped, through clean, cut at
            SHELL_OUTPUT_CHARS.
   reply  - assistant `text` blocks. Rows of one turn join until the next user row that isn't a tool result, or the
-           next shown entry. No tool calls, no thinking.
+           next shown entry. No tool calls, no thinking. A turn ending in just "Posted" shows none, unless the owner
+           wrote during it (#1665).
   push   - a "Maestro pushes" Monitor event, from a task-notification user row or a queued_command attachment, its
            <event> JSON parsed (one push per line). The same push seen both ways shows once. An event that isn't JSON,
            such as "[Monitor expired ...]", and every other task notification, is hidden. So is a line push whose kinds are
@@ -44,6 +45,8 @@ BASH_INPUT_RE = re.compile(r"<bash-input>([\s\S]*)</bash-input>")
 BASH_OUTPUT_RE = re.compile(r"<bash-stdout>([\s\S]*?)</bash-stdout>\s*<bash-stderr>([\s\S]*?)</bash-stderr>")
 # The forwarder's nudge (#32): a line the script pastes into Maestro's box. Its pushes show from the inbox instead.
 WATCH_HEADER = "[Maestro watch: information]"
+# #1665: how Trakker ends a turn whose news all went to the Status tab: the reply's last line is just "Posted".
+POSTED_RE = re.compile(r"(?:^|\n)[ \t]*Posted\.?\s*\Z")
 HIDDEN_PREFIXES = (WATCH_HEADER, "<local-command-stdout>", "<local-command-stderr>", "<local-command-caveat>", "<bash-input>",
                    "<bash-stdout>", "<bash-stderr>", "<command-message>", "<command-name>")
 
@@ -230,11 +233,18 @@ def read_tail(path, limit=TAIL_BYTES):
 def tail_front(lines, size):
     """The offset the chat's tail of a transcript of `size` bytes starts from, given `lines` as read_transcript has them:
     TAIL_BYTES back, or as much further as the newest TAIL_MESSAGES message rows need, but never past TAIL_CAP_BYTES. So
-    pictures and other big rows with no chat text can't push the conversation out (#1613)."""
+    pictures and other big rows with no chat text can't push the conversation out (#1613). Nor can a turn that ends in just
+    "Posted", which fold_steps hides (#1665): none of its text counts, even where the owner wrote in it and it shows."""
     cap = max(0, size - TAIL_CAP_BYTES)
     left = TAIL_MESSAGES
+    posted = None  # whether the turn being read, last row first, ends in "Posted": None until its last text
     for offset, _when, steps in reversed(lines):
-        left -= sum(step[0] in ("entry", "text") for step in steps)
+        for step in reversed(steps):
+            if step[0] == "end":
+                posted = None
+            elif step[0] == "text" and posted is None:
+                posted = bool(POSTED_RE.search(step[3]))
+            left -= step[0] == "entry" or step[0] == "text" and not posted
         if left <= 0:
             return max(cap, min(size - TAIL_BYTES, offset - 1))
     return cap
@@ -486,18 +496,28 @@ def owner_words(steps, original):
 def fold_steps(steps, finished=None):
     """Entries from row_steps' steps, played in order from the first: rows of one turn join into one reply, the same
     push seen twice shows once, and a reply's leading echo of the pushes just before it is dropped. Cheap, and builds
-    fresh entries each time, so it runs over every row in the tail on each refresh. `finished` as parse_rows'."""
+    fresh entries each time, so it runs over every row in the tail on each refresh. `finished` as parse_rows'.
+    A turn whose text ends in just "Posted" shows none of its replies, unless the owner wrote during it (#1665)."""
     entries = []
+    posted = set()  # the replies of such turns
+    owner_wrote = False  # in the open turn
     reply = None  # the reply entry rows of this turn are joining
     turn = []  # the replies of the open turn
     seen_pushes = set()
     delivered = []
+
+    def hide_posted():
+        if turn and not owner_wrote and POSTED_RE.search(turn[-1]["text"]):
+            posted.update(entry["id"] for entry in turn)
+
     for step in steps:
         op = step[0]
         if op == "end":
             if finished is not None:
                 finished.update((entry["id"], step[1]) for entry in turn)
+            hide_posted()
             turn.clear()
+            owner_wrote = False
             delivered.clear()
             reply = None  # the next turn's text is a reply of its own, never joined to this one's
         elif op == "break":
@@ -507,6 +527,7 @@ def fold_steps(steps, finished=None):
             delivered.extend(step[1])
         elif op == "entry":
             delivered.clear()
+            owner_wrote = owner_wrote or step[1]["kind"] == "owner"
             entries.append(dict(step[1]))
         elif op == "push":
             if step[1] in seen_pushes:
@@ -531,7 +552,18 @@ def fold_steps(steps, finished=None):
                 reply = {"id": reply_id, "kind": "reply", "started_at": at, "at": at, "text": text}
                 entries.append(reply)
                 turn.append(reply)
-    return entries
+    hide_posted()  # the open turn's
+    return [entry for entry in entries if entry["id"] not in posted]
+
+
+def owner_in_turn(steps):
+    """Whether the owner wrote in the newest turn, given every step newest first: Trakker is answering them (#1665)."""
+    for step in steps:
+        if step[0] == "end":
+            return False
+        if step[0] == "entry" and step[1]["kind"] == "owner":
+            return True
+    return False
 
 
 # ---- The forwarder's pushes, from its inbox
@@ -616,8 +648,8 @@ ROUTINE_TRAIN_KINDS = frozenset(("release_notice", "deployed", "release_batch", 
 def routine_train(push):
     """Whether a push, as the watch wrote it, is only routine release-train information (#397), so the chat leaves it
     out. On any doubt it shows: a batch line that skipped or blocked a PR, or doesn't say, and a deploy "not verified"
-    (verified_fields' words: the controller's facts contradict it). Quiet-wake lines (#958 item 2) did not wake
-    Trakker, so they stay visible on the page."""
+    (verified_fields' words: the controller's facts contradict it). Quiet-wake lines (#958 item 2) aren't left
+    out here. The page itself then shows only urgent pushes (#1665, shownInChat)."""
     if push.get("quiet_wake"):
         return False
     kinds = push.get("kinds")
@@ -734,6 +766,7 @@ class ChatLog:
         self.unread = None
         self.forwarder = None
         self.finished = frozenset()  # reply ids whose turn has ended, as of the last refresh
+        self.answering = False  # the newest turn holds something the owner wrote, as of the last refresh
 
     @property
     def seq(self):
@@ -790,6 +823,7 @@ class ChatLog:
             # Routine train pushes go after the echo strip, so Trakker's echo of one still leaves its reply.
             merged = [entry for entry in strip_merged_echoes(merge(entries, markers or [])) if not entry.get("routine")]
             self.finished = frozenset(finished)
+            self.answering = owner_in_turn(step for _offset, _when, steps in reversed(lines) for step in reversed(steps))
             self.base = merged
             self.unread, self.forwarder = unread, forwarder
             self.apply(mark_handled(self.base, unread, forwarder), mark, session_id)
@@ -832,6 +866,8 @@ class ChatLog:
                         scan["prompted"] = scan["prompted"].copy()
                     lines = tail["lines"] + worked_out(new, scan)
                     start = tail_front(lines, size)
+                    if start < tail["start"]:
+                        lines = None  # a "Posted" hid messages that had counted: older ones, already dropped, show again
             window = TAIL_BYTES
             while lines is None:
                 read_from = max(0, size - window)

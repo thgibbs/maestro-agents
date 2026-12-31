@@ -66,6 +66,15 @@ export interface OutboxEntry {
   photos?: string[];
 }
 
+/** One update from `maestro post` (#1665). */
+export interface StatusPost {
+  id: number;
+  at: string;
+  type: string;
+  about: string;
+  text: string;
+}
+
 /** Response from `GET /api/chat` (`server.App.chat_view`). */
 export interface ChatResponse {
   seq: number;
@@ -78,4 +87,8 @@ export interface ChatResponse {
   photo_urls: Record<string, string>;
   unavailable?: string;
   loading?: boolean;
+  /** The status updates after the `posts` id asked for. */
+  posts?: StatusPost[];
+  /** How far each tab has been seen, on any device: a time in epoch ms for chat, a post id for status. */
+  tab_seen?: Partial<Record<"chat" | "status", number>>;
 }
