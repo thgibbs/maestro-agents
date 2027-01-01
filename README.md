@@ -4,6 +4,18 @@ Maestro helps one person run several coding agents at once. It lists every sessi
 open decisions in one queue, passes your answers back to the agents, and merges the pull requests you approve. You talk
 to it through Trakker, a Claude Code session that keeps track of the rest, or on a page you can open from your phone.
 
+![The Maestro page: five agents and their states, a chat with Trakker, and a pull request with a Merge & deploy button](docs/readme/overview.webp)
+
+*Your agents, the chat with Trakker, and a pull request ready for you to merge.*
+
+![A decision with its background, Trakker's recommendation and four choices, one of them picked](docs/readme/decision.webp)
+
+*An agent needs a decision. Trakker recommends an answer, and you pick one.*
+
+<img src="docs/readme/phone-status.webp" width="320" alt="The Status tab on a phone: a list of pull requests opened, reviewed, tested and deployed today">
+
+*The same page on your phone, here with the day's updates.*
+
 It works with Claude Code, and can also run Codex and agy (Gemini) agents. It runs on macOS, and on Windows inside WSL2.
 
 **This is a personal tool, shared as it is.** There's no support, and no issues or pull requests here. Fixes are made
