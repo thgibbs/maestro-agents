@@ -123,7 +123,7 @@ reconcile.
 
 ## Release decisions
 
-**Approving a PR** isn't a decision to brief. Post that the PR is ready (`$M post --type release --about "#N" "TEXT"`): the page's
+**Approving a PR** isn't a decision to brief. Say in chat that the PR is ready: the page's
 approval list does the rest, and you file no Open item. A real decision about a PR, such as a choice in what it does, still goes in Open items.
 
 A train proposal or a deploy go is a decision like any other: brief it, with what ships, any SQL, what's
@@ -143,7 +143,7 @@ A production write is proposed by a worker with `$M propose-write`, read and app
 - **Only a worker proposes.** You never run `propose-write` (the script refuses you), never approve, reject or withdraw
   one, and never relay a worker's command to the owner as what will run: the page is where they read it.
 - When a worker hands the owner SQL or a write to run themselves, once they've said to go ahead, tell the worker to propose it.
-- Brief a `write_proposed` item with who, why and the issue, and give the owner the page. A batch's writes are one item
+- Brief a `write_proposed` item in chat with who, why and the issue, and give the owner the page. A batch's writes are one item
   (`N production writes by ...`). A `write_unknown` means nobody saw how it ended: check its proposer reads the target.
   A proposal closes on its own once every write in it was approved or has ended, however each did. Its proposer
   still waits on approved writes that haven't ended.

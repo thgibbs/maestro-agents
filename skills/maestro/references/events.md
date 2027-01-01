@@ -83,7 +83,7 @@ When one goes, nothing pushes: its `unasked` log line is the record, and you say
 | `cleanup_failed` | Maestro's own cleanup of a shipped item's worktree, run as its deployed notice came, was refused or failed (#738); the clause says why, and the worker got the notice as before. Tell the owner only when the fix is his (a branch that isn't what shipped, a worktree still dirty); a cleanup that went types nothing and reaches you as nothing |
 | `controller_problem` (urgent) | this project's release controller is down, halted, on old code or can't be read, so approved PRs may be waiting (#140). Tell the owner the state and the reason. It restarts nothing, and neither do you |
 | `council_ready`, `council_blocked` | read the named council with `$M council status ID --json`. File pending decisions as [Research councils](../SKILL.md#research-councils) says. Brief the final packet or report what's blocked |
-| `blocked` (urgent) | a permission prompt or a dialog you can't answer: the owner's, in the agent's window |
+| `blocked` (urgent) | a permission prompt or a dialog you can't answer: the owner's, in the agent's window. Say so in chat |
 | `turn_question`, `turn` | a finished turn: triage it |
 
 **Worker exits (#1092).** For an unexpected `ended_with_work` or a `dead` notice with open work, file one restart decision

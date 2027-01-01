@@ -2177,18 +2177,23 @@ def gemini_tmux_state(target, pid, timeout=None):
         state = GEMINI.screen_state(read_gemini_composer(screen))
     except Exception:  # a screen the reader can't take is one no guard passes
         return None, None
+    return gemini_settled_state(state, screen, pid), None
+
+
+def gemini_settled_state(state, screen, pid):
+    """GEMINI.screen_state's word for a tmux pane's screen, with what only pid's transcript can say settled."""
     if state not in ("typed", "idle"):
-        return state, None
+        return state
     data = next((found for found in GEMINI.read_records(MAX_PID) if found["pid"] == pid), None)
     digest = read_transcript(data["sessionId"], agent=GEMINI.KIND)["digest"] if data else None
     if state == "idle":
         # agy gave up on a turn of failed calls alone: what Rex reads as error. Escape's line under it isn't one.
         failed = digest and digest["turn_open"] and (digest.get("open_errors") or {}).get("attempts")
         if not failed or GEMINI.turn_interrupted(screen):
-            return "idle", None
-        return (None if GEMINI.interruption_shown(screen) else "error"), None
+            return "idle"
+        return None if GEMINI.interruption_shown(screen) else "error"
     # Escape can put a queued message back in the box as a draft, with the turn still open in the transcript.
-    return (None if digest is None else "working" if digest["turn_open"] and not GEMINI.turn_interrupted(screen) else "idle"), None
+    return None if digest is None else "working" if digest["turn_open"] and not GEMINI.turn_interrupted(screen) else "idle"
 
 
 def target_program(target, timeout=None):
@@ -12486,40 +12491,61 @@ def sgr_input_box(screen):
 
 
 def unblock_screen(session, screen, rex_state, *, claude_permission=False, front_clipped=False):
-    """(blocked, composer kind) from current terminal evidence, not the roster's cached state."""
+    """(terminal state in Rex's words, composer kind) from current terminal evidence, not the roster's cached state."""
     kind = handled_kind(session.get("agent"), CLAUDE, CODEX, GEMINI)
     tmux = terminal_backend(session["block"]) == "tmux"
-    blocked = rex_state == "blocked"
+    state = rex_state
     if kind == GEMINI.KIND:
-        found = GEMINI.read_screen(GEMINI.tmux_vt(screen) if tmux else screen)
+        screen = GEMINI.tmux_vt(screen) if tmux else screen
+        found = GEMINI.read_screen(screen)
         if tmux:
-            blocked = GEMINI.screen_state(found) == "blocked"
+            state = gemini_settled_state(GEMINI.screen_state(found), screen, session["pid"])
         if front_clipped and found["overlay"] == "approval" and not found["prompt_groups"]:
-            return blocked, "truncated_prompt"
+            return state, "truncated_prompt"
     elif kind == CODEX.KIND:
         found = CODEX.read_screen(screen)
         if session.get("app_server"):
-            blocked = app_server_state(session["app_server"], session["session_id"])[0] == "blocked"
+            state = APP_SERVER_REX_STATES.get(app_server_state(session["app_server"], session["session_id"])[0])
         if found["overlay"] == "question":
-            return blocked, "unknown"  # The question heading doesn't tell us whether its notes field holds a draft.
+            return state, "unknown"  # The question heading doesn't tell us whether its notes field holds a draft.
     else:
-        if tmux or (rex_state == "working" and claude_permission):
+        box = None if claude_permission else sgr_input_box(screen)
+        # Rex lags at times, so the file's waiting counts beside it, as decide_state has it, unless the input box is back:
+        # a prompt or dialog replaces the box, so the file is then the one behind (#1680).
+        if tmux or (rex_state != "blocked" and box is None):
             record = session_file_for(session["pid"]) or {}
-            blocked = (record.get("sessionId") == session["session_id"]
-                       and record.get("procStart") == session["proc_start"]
-                       and record.get("rexBlock") in (None, "", session["block"]["block"])
-                       and record.get("status") == FILE_BLOCKED)
+            ours = (record.get("sessionId") == session["session_id"]
+                    and record.get("procStart") == session["proc_start"]
+                    and record.get("rexBlock") in (None, "", session["block"]["block"]))
+            if tmux:
+                state = TMUX_FILE_STATES.get(record.get("status")) if ours else None
+            elif ours and record.get("status") == FILE_BLOCKED:
+                state = "blocked"
         if claude_permission:
-            return blocked, "prompt"
-        box = sgr_input_box(screen)
+            return state, "prompt"
         menu = box is not None and any(CLAUDE.MENU_LINE.match(line) for line in CLAUDE.menu_block(box))
         found = {"box": box, "overlay": "unknown" if menu else None}
     box = found["box"]
     if box is not None:
         if found["overlay"] or box.get("popup"):
-            return blocked, "unknown"
-        return blocked, "draft" if box_before_typing(box) else "empty"
-    return blocked, "prompt" if found["overlay"] not in (None, "unknown") else "unknown"
+            return state, "unknown"
+        return state, "draft" if box_before_typing(box) else "empty"
+    return state, "prompt" if found["overlay"] not in (None, "unknown") else "unknown"
+
+
+def unblock_unsure(session, state):
+    """Whether the owner may confirm a send to an agent whose status is unknown, with nothing now confirming it blocked
+    (#1678). state is unblock_screen's. One whose evidence changed since the roster's read to a state Maestro knows is no
+    longer unknown, so it takes nothing until the next read."""
+    if session.get("state") != "unknown" or state == "blocked":
+        return False
+    server = session.get("server_state")
+    before = APP_SERVER_REX_STATES.get(server[0]) if server else terminal_state(session)
+    reads = [(before, state)]
+    if handled_kind(session.get("agent"), CLAUDE, CODEX, GEMINI) == CLAUDE.KIND:  # Rex lags its session file at times
+        reads.append([TMUX_FILE_STATES.get(status) for status in
+                      (session["file"]["status"], (session_file_for(session["pid"]) or {}).get("status"))])
+    return all(now == was or now not in ("blocked", "working", "idle", "done", "error") for was, now in reads)
 
 
 def capture_box(block, timeout=None, agent=None, nameless=False, *, expected_codex_thread=None):
@@ -70617,12 +70643,12 @@ def cmd_log(args):
     return 0
 
 
-POST_TYPES = {"release": "merges, releases and deploys, and a PR that's ready to approve",
+POST_TYPES = {"release": "merges, releases and deploys",
               "test": "tests and checks, running, passed or failed",
               "review": "review rounds, findings and fixes",
               "pr": "pushes, and PRs opened",
               "working": "what an agent is doing now or next",
-              "waiting": "waiting, queued or on hold"}
+              "waiting": "waiting, queued or on hold, but not on the owner: say that in chat"}
 POST_ABOUT_MAX_CHARS = 80
 POST_MAX_CHARS = 500
 

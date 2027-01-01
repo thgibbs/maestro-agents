@@ -6,10 +6,11 @@ import type { AuthStore } from "../stores/auth.ts";
 import { useAppStores } from "./AppContext.tsx";
 
 const REPLY_RECHECK_MS = 10_000;
-const KEYS = ["1", "2", "3", "Enter", "Esc"] as const;
-type Key = (typeof KEYS)[number];
+const KEYS = ["1", "2", "3", "4", "Enter", "Esc"] as const;
+const ARROWS = { Left: "←", Up: "↑", Down: "↓", Right: "→" } as const;
+type Key = (typeof KEYS)[number] | keyof typeof ARROWS;
 type Action = { readonly key: Key } | { readonly text: string };
-type Confirmation = "draft" | "unknown";
+type Confirmation = "draft" | "unknown" | "unsure";
 
 interface ScreenSpan {
   readonly text: string;
@@ -26,6 +27,8 @@ interface RemovedBlock {
 interface Snapshot {
   readonly at: string;
   readonly version: string | null;
+  /** Its status is unknown and nothing confirms it blocked, so the server needs the owner's confirmation. */
+  readonly unsure: boolean;
   readonly text_allowed: boolean;
   readonly lines: readonly (readonly ScreenSpan[])[];
   readonly truncation_notice?: string;
@@ -33,6 +36,8 @@ interface Snapshot {
   readonly removed_lines?: readonly RemovedBlock[];
 }
 interface SendResponse {
+  /** The agent was unsure at every read of this send. */
+  readonly unsure?: boolean;
   readonly snapshot?: Snapshot;
   readonly confirmation?: Confirmation;
   readonly screen_changed?: boolean;
@@ -177,9 +182,10 @@ function FullscreenSnapshot({
   );
 }
 
-export function UnblockSection({ session, name, auth }: {
+export function UnblockSection({ session, name, state, auth }: {
   readonly session: string;
   readonly name: string;
+  readonly state: string | null;
   readonly auth: AuthStore;
 }) {
   const { uiStore } = useAppStores();
@@ -189,6 +195,14 @@ export function UnblockSection({ session, name, auth }: {
     snapshot: Snapshot | null;
     reviewedKeyVersion: string | null;
   }>({ snapshot: null, reviewedKeyVersion: null });
+  // Once per open screen: it lasts while the agent's status is unknown and every read and send finds it unsure.
+  const unsureConfirmed = useRef(false);
+  useEffect(() => { if (state !== "unknown") unsureConfirmed.current = false; }, [state]);
+  useEffect(() => {  // a hidden page isn't told of status changes, so it asks again
+    const onVisibility = () => { if (document.visibilityState === "hidden") unsureConfirmed.current = false; };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
   const showSnapshot = useCallback((next: Snapshot | null, reviewKeys = true) => {
     setSnapshotState((previous) => ({
       snapshot: next,
@@ -242,12 +256,14 @@ export function UnblockSection({ session, name, auth }: {
     }
     try {
       const next = await read();
+      if (!next.unsure) unsureConfirmed.current = false;  // even when a poll's snapshot isn't shown
       // Keep a keys-only prompt on the reviewed version so a key can still get the server’s changed-screen check.
       if (mode !== "poll" || !snapshot?.version || snapshot.text_allowed || !next.version || next.text_allowed) {
         showSnapshot(next, mode !== "poll");
       }
       setReadError("");
     } catch (problem) {
+      unsureConfirmed.current = false;
       if (mode !== "poll") setReadError(problem instanceof Error ? problem.message : "Couldn't refresh the snapshot.");
     } finally {
       inFlight.current = false;
@@ -273,6 +289,7 @@ export function UnblockSection({ session, name, auth }: {
         || ("key" in action ? keysNeedRefresh : !snapshot.text_allowed)) return;
     inFlight.current = true;
     const allowScreenChange = allowScreenChangeOverride ?? sendAnyway;
+    if (confirm === "unsure") unsureConfirmed.current = true;
     setBusy("send");
     setError("");
     setScreenChanged(false);
@@ -287,16 +304,19 @@ export function UnblockSection({ session, name, auth }: {
           session,
           version: snapshot.version,
           ...action,
-          confirm,
+          confirm: confirm === "unsure" ? undefined : confirm,
+          ...(unsureConfirmed.current ? { confirm_unsure: true } : {}),
           ...(allowScreenChange ? { allow_screen_change: true } : {}),
         }),
       });
+      if (!result.unsure) unsureConfirmed.current = false;
       if ("text" in action) setText("");
       showSnapshot(result.snapshot ?? null);
       setNotice("key" in action ? "Sent " + action.key + "." : "Reply sent.");
       setReadError(result.error ?? "");
     } catch (problem) {
       const response = problem instanceof ApiError ? problem.body as SendResponse | null : null;
+      if (!response?.snapshot?.unsure || !(response.confirmation || response.screen_changed)) unsureConfirmed.current = false;
       if (response?.snapshot) showSnapshot(response.snapshot);
       if (response?.confirmation) {
         const screenChanging = Boolean(
@@ -355,9 +375,13 @@ export function UnblockSection({ session, name, auth }: {
         )}
         <div className="unblock-actions">
           <div className="unblock-keys" role="group" aria-label="Send one key press">
-            {KEYS.map((key) => (
-              <button key={key} className="unblock-button" type="button" disabled={!canSend || keysNeedRefresh}
-                aria-label={"Send " + key} onClick={() => void send({ key })}>{key}</button>
+            {[KEYS, Object.keys(ARROWS) as (keyof typeof ARROWS)[]].map((keys, row) => (
+              <div key={row}>
+                {keys.map((key) => (
+                  <button key={key} className="unblock-button" type="button" disabled={!canSend || keysNeedRefresh}
+                    aria-label={"Send " + key} onClick={() => void send({ key })}>{key in ARROWS ? ARROWS[key as keyof typeof ARROWS] : key}</button>
+                ))}
+              </div>
             ))}
           </div>
           <button className="unblock-button primary" type="submit" disabled={!canSubmit}>Submit</button>
@@ -385,8 +409,11 @@ export function UnblockSection({ session, name, auth }: {
       ) : error ? <p className="unblock-error" role="alert">{error}</p> : null}
       {pending ? (
         <div className="unblock-confirm">
-          <strong>{pending.kind === "draft" ? name + " already has a draft" : "The input box couldn't be verified"}</strong>
-          <p>{pending.kind === "draft"
+          <strong>{pending.kind === "unsure" ? "Maestro isn’t sure " + name + " is waiting"
+            : pending.kind === "draft" ? name + " already has a draft" : "The input box couldn't be verified"}</strong>
+          <p>{pending.kind === "unsure"
+            ? `Nothing was sent. ${pendingKey ? "A key" : "A reply"} could interrupt its work or land in its input box. Check the snapshot first. You’ll be asked once while this screen stays open.`
+            : pending.kind === "draft"
             ? pendingKey ? "Nothing was sent. This key may change or submit the draft." : "Nothing was sent. Keep the draft or replace it with your reply."
             : "Nothing was sent. Check the snapshot for a draft before continuing."}</p>
           {pending.screenChanging ? (

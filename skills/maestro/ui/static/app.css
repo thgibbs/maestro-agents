@@ -907,10 +907,11 @@ button.ag{display:block;width:100%;border:0;border-bottom:1px solid var(--line);
 .unblock textarea{display:block;width:100%;min-height:54px;padding:7px 9px;border:1px solid var(--fieldline);border-radius:7px;background:var(--field);color:var(--ink);font:inherit;resize:vertical}
 .unblock-draft{margin:7px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .unblock-actions{flex-wrap:wrap;margin-top:8px}
-.unblock-keys{display:flex;gap:4px}
+/* Its two rows wrap beside Submit, so the arrows and Submit share a line on a phone. */
+.unblock form .unblock-actions{justify-content:flex-start}.unblock-keys{display:contents}.unblock-keys div{display:flex;gap:4px}
 .unblock-button{cursor:pointer;min-height:36px;padding:6px 12px;border:1px solid var(--fieldline);border-radius:7px;background:var(--panel);color:var(--ink);font:inherit;font-weight:600}
 .unblock-button.primary{margin-left:auto;border-color:var(--accbtn);background:var(--accbtn);color:var(--accbtnink)}
-.unblock-keys button{min-width:36px;padding:6px;font:600 12px ui-monospace,Menlo,monospace}
+.unblock-keys button{min-width:36px;padding:6px;font:600 12px ui-monospace,Menlo,monospace}.unblock-keys div+div button{font-size:18px;line-height:1}
 .unblock-button:hover:enabled{border-color:var(--acc);background:var(--accbg)}
 .unblock-button.primary:hover:enabled{background:var(--accbtn);filter:brightness(.9)}
 .unblock-button:active:enabled{filter:brightness(.85)}

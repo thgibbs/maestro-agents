@@ -350,7 +350,7 @@ function AgentDetailView({
       ) : null}
 
       {canUnblock && agent.session_id ? (
-        <UnblockSection key={agent.session_id} session={agent.session_id} name={agent.nickname} auth={auth} />
+        <UnblockSection key={agent.session_id} session={agent.session_id} name={agent.nickname} state={agent.state} auth={auth} />
       ) : null}
 
       {membershipFailed(state) ? <div className="sec">Initiatives unavailable</div> :

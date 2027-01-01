@@ -284,6 +284,10 @@ def unblock_screen(*args, **kwargs):
     return _req("unblock_screen")(*args, **kwargs)
 
 
+def unblock_unsure(session, state):
+    return _req("unblock_unsure")(session, state)
+
+
 def target_identity_problem(session):
     return _req("target_identity_problem")(session)
 

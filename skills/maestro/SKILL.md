@@ -224,7 +224,7 @@ That includes worker decisions, escalated review caps and your own asks about sc
 an issue or whether to approve a plan. Update an existing item for the same decision. Record the outcome after
 the owner answers. Parking defers a decision. Removing an obsolete item supplies no answer to its worker.
 
-Approving a PR isn’t one of these decisions: post that it’s ready (`--type release`) and file no item
+Approving a PR isn’t one of these decisions: say in chat that it’s ready and file no item
 ([Release decisions](references/releases.md#release-decisions)). A real decision about a PR still goes in Open items.
 
 Give each item a short, clear title and a description that stands alone. Explain the work, the decision, what each option
@@ -243,13 +243,15 @@ project chose), so call it that to the owner. Status holds the updates you post 
 $M post --type review --about "#1664" "Review is clean"
 ```
 
-The types are `release` (merges, releases and deploys, and a PR that’s ready to approve), `test`, `review`, `pr` (pushes and
-PRs opened), `working` (what an agent is doing now or next) and `waiting`. `--about` names the PR, issue or agent.
+The types are `release` (merges, releases and deploys), `test`, `review`, `pr` (pushes and PRs opened), `working` (what
+an agent is doing now or next) and `waiting` (on something other than the owner). `--about` names the PR, issue or agent.
 
 **Every status update goes through that command, never in chat.** Where an instruction here or in a reference says to
 say, tell or report something in a line, post it, unless it’s one of these. Chat holds only:
 
 - replies to the owner, including the reports, analysis and status they ask for
+- what waits on the owner, even when it has a queue item: a PR that’s ready to approve, a production write to approve, or
+  an agent stuck on a prompt only they can answer
 - an agent’s question that needs talking through (simple choices stay in Open items)
 - a problem the owner needs to act on, or a correction to something you told them
 - steps for the owner to run

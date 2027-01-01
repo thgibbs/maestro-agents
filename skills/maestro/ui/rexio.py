@@ -38,9 +38,12 @@ UI_REX_READS = (
 UI_REX_WRITES = (
     ("block", "call", "-s", None, "-b", None, *REX_FLAGS, "write", None),
 )
-UNBLOCK_KEYS = {"1": "1", "2": "2", "3": "3", "Enter": "\r", "Esc": "\x1b"}
-_KEY_BYTES = {**UNBLOCK_KEYS, "clear-draft": "\x15"}
+_KEY_BYTES = {"1": "1", "2": "2", "3": "3", "4": "4", "Enter": "\r", "Esc": "\x1b", "clear-draft": "\x15"}
+# An arrow's bytes depend on the program's arrow-key mode, so it goes as a key press and Rex picks them (#1675).
+_REX_ARROWS = {"Up": "up", "Down": "down", "Left": "left", "Right": "right"}
+UNBLOCK_KEYS = (_KEY_BYTES.keys() | _REX_ARROWS.keys()) - {"clear-draft"}
 _REX_KEY_ARGS = {json.dumps({"data": value}) for value in _KEY_BYTES.values()}
+_REX_ARROW_PRESSES = tuple(("send-key", "-s", None, "-b", None, *REX_FLAGS, key) for key in _REX_ARROWS.values())
 _REX_VT_CAPTURE = ("capture", "-s", None, "-b", None, "--format=vt", *REX_FLAGS)
 # #1476: the keys the Trakker restart presses in Claude Code's /model and /effort pickers, as bytes in the one write
 # shape: arrows, s (this session only) and Esc. Never Enter, which would save the owner's default for new sessions.
@@ -188,7 +191,7 @@ class Rex:
         one clean paste and Enter (or, for unblock or picker, one of their own keys). Starts no process."""
         argv = list(argv)
         kind = allowed(argv)
-        if kind is None and not (unblock and shape_matches(_REX_VT_CAPTURE, argv)):
+        if kind is None and not (unblock and any(shape_matches(p, argv) for p in (_REX_VT_CAPTURE, *_REX_ARROW_PRESSES))):
             raise RexRefused("rex " + " ".join(argv) + " is not on the UI's allowlist")
         if argv[argv.index("-s") + 1] != self.rex_session or argv[argv.index("-b") + 1] != self.block:
             raise RexRefused("the UI only ever calls Rex on Maestro's own block")
@@ -251,6 +254,8 @@ class Rex:
         return run_vt_capture([binary, *argv], tail, REX_TIMEOUT_SECONDS + 2)
 
     def unblock_key(self, key):
+        if key in _REX_ARROWS:
+            return self.run(["send-key", *self._where(), *REX_FLAGS, _REX_ARROWS[key]], unblock=True)
         return self.run(["block", "call", *self._where(), *REX_FLAGS, "write", json.dumps({"data": _KEY_BYTES[key]})],
                         unblock=True)
 
@@ -297,7 +302,8 @@ UI_TMUX_WRITES = (
     ("-u", "-S", None, "load-buffer", "-b", None, "-"),
     ("-u", "-S", None, "paste-buffer", "-r", "-d", "-b", None, "-t", None),
 )
-_TMUX_KEYS = {"1": "1", "2": "2", "3": "3", "Enter": "Enter", "Esc": "Escape", "clear-draft": "C-u"}
+_TMUX_KEYS = {"1": "1", "2": "2", "3": "3", "4": "4", "Enter": "Enter", "Esc": "Escape", "clear-draft": "C-u",
+              "Up": "Up", "Down": "Down", "Left": "Left", "Right": "Right"}
 _TMUX_UNBLOCK_WRITES = tuple(("-u", "-S", None, "send-keys", "-t", None, key) for key in _TMUX_KEYS.values())
 # #1476: the picker's keys under tmux, as `set` presses them there (bin/maestro's TMUX_KEYS), and s typed literally.
 _TMUX_PICKER_KEYS = {"up": "Up", "down": "Down", "right": "Right", "left": "Left", "escape": "Escape"}

@@ -1,4 +1,4 @@
-"""Owner snapshots and audited, single-action replies to blocked agents."""
+"""Owner snapshots and audited, single-action replies to blocked agents, and to unknown ones the owner confirms."""
 
 from collections import deque, OrderedDict
 import difflib
@@ -244,17 +244,18 @@ def capture(session, terminal, token):
         if not isinstance(owner, dict) or owner.get("pid") != session["pid"]:
             raise Refused("The Rex block now holds another process.")
         rex_state = main.get("state")
-    blocked, box = maestro_lib.unblock_screen(
+    state, box = maestro_lib.unblock_screen(
         session, tail.viewed, rex_state, claude_permission=claude_permission,
         front_clipped=tail.clipped or bool(tail.context_rows),
     )
+    unsure = maestro_lib.unblock_unsure(session, state)
     truncated = box == "truncated_prompt"
     snapshot = {"at": now_iso(), "lines": lines}
     if truncated:
         window = "tmux pane" if tmux else "Rex window"
         snapshot["truncation_notice"] = f"The start of the command is cut off. Read the full command in the {window} before answering."
     version = None
-    if blocked and (tail.viewed or not tail.clipped):
+    if (state == "blocked" or unsure) and (tail.viewed or not tail.clipped):
         # Changes in hidden context can change what redaction shows, so sign it along with the visible rows.
         identity = _session_identity(session)
         signed = [identity, retained]
@@ -262,7 +263,8 @@ def capture(session, terminal, token):
             signed.append(tail.full_digest.hexdigest())
         version = hmac.new(token.encode(), json.dumps(signed, sort_keys=True).encode(), hashlib.sha256).hexdigest()
         _remember_snapshot(session["session_id"], version, identity, lines, truncated)
-    return {**snapshot, "version": version, "text_allowed": version is not None and box in ("empty", "draft")}, box
+    return {**snapshot, "version": version, "unsure": version is not None and unsure,
+            "text_allowed": version is not None and box in ("empty", "draft")}, box
 
 
 def _remember_snapshot(session_id, version, identity, lines, truncated):
@@ -334,7 +336,7 @@ def send(session, token, body, login):
     key, text = body.get("key"), body.get("text")
     if "key" in body:
         if not isinstance(key, str) or key not in UNBLOCK_KEYS or "text" in body:
-            return 400, {"error": "Choose exactly one of 1, 2, 3, Enter or Esc."}
+            return 400, {"error": "Choose exactly one of 1, 2, 3, 4, Enter, Esc or an arrow."}
     elif not isinstance(text, str) or not text.strip():
         return 400, {"error": "Type a reply or choose a key."}
     else:
@@ -390,20 +392,24 @@ def send(session, token, body, login):
                 return 409, refusal
         if key is None and not snap["text_allowed"]:
             return 409, {"error": "No verified reply box is open. Use the key buttons. Nothing was sent.", "snapshot": snap}
-        confirm = body.get("confirm")
-        if box in ("draft", "unknown") and confirm != box:
+        # An unsure agent's confirmation covers its unread input box too, so it isn't asked again at every key (#1678).
+        confirmation = box if box == "draft" or (box == "unknown" and not snap["unsure"]) else None
+        needed = "unsure" if snap["unsure"] and body.get("confirm_unsure") is not True else confirmation
+        if needed and (needed == "unsure" or body.get("confirm") != needed):
             snapshot_out = snap
             if version != snap["version"]:
                 changed, removed = _diff_lines(prev_lines, snap["lines"])
                 snapshot_out = {**snap, "changed_lines": changed}
                 if removed:
                     snapshot_out["removed_lines"] = removed
-            return 409, {"confirmation": box, "snapshot": snapshot_out}
+            return 409, {"confirmation": needed, "snapshot": snapshot_out}
 
         argv = terminal.paste_argv(text) if key is None else None
         event = {"id": secrets.token_hex(12), "session_id": session["session_id"], "login": login or "loopback",
                  "key": key, "text": maestro_lib.clean(text) if key is None else None,
-                 "confirmation": box if box in ("draft", "unknown") else None}
+                 "confirmation": confirmation}
+        if snap["unsure"]:
+            event["unsure"] = True
         if allow_screen_change and version != snap["version"]:
             event["screen_changed_override"] = True
             event["expected_version"] = version
@@ -412,14 +418,17 @@ def send(session, token, body, login):
             audit(dict(event, step="attempted"))
         except OSError:
             return 503, {"error": "Couldn't record this send. Nothing was sent."}
-        error = None
+        error, unsure = None, snap["unsure"]
         if box == "draft" and key is None:
             _out, error = terminal.unblock_key("clear-draft")
             if not error:
                 sleep(0.15)
                 after_clear, checked = capture(session, terminal, token)
+                unsure = unsure and after_clear["unsure"]
                 if after_clear["version"] is None:
                     error = "The agent is no longer confirmed blocked. The reply wasn't sent."
+                elif after_clear["unsure"] and not snap["unsure"]:
+                    error = "Maestro is no longer sure the agent is waiting. The reply wasn't sent."
                 elif checked != "empty":
                     error = "Couldn't verify that the draft cleared. The reply wasn't sent."
         if not error:
@@ -440,6 +449,7 @@ def send(session, token, body, login):
     sleep(0.35)
     try:
         snap, _box = capture(session, terminal, token)
-        return 200, {"sent": True, "snapshot": snap}
+        # unsure: every read of this send was, so the page may keep the owner's confirmation for the next one.
+        return 200, {"sent": True, "snapshot": snap, "unsure": unsure and snap["unsure"]}
     except (Refused, RexRefused, maestro_lib.BorrowMissing):
         return 200, {"sent": True, "error": "Sent, but the new snapshot couldn't be read. Try Refresh."}
