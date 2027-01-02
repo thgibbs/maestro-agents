@@ -30,6 +30,16 @@ nothing, and 4 when something is left to do.
 If one of your projects has the Maestro checkout in its `agent_roots`, there's no hourly check, and the button isn't offered
 unless that project's release controller deploys Maestro.
 
+## Your page's address
+
+With Tailscale, it stays the same through everything on this page. Without it, the address holds a key that's new each time
+the page restarts, so after an update, or going back, your old address no longer works. This restarts a project's page and
+prints its new one:
+
+```
+~/.claude/skills/maestro/bin/maestro-ui-restart PROJECT
+```
+
 ## Moving to the one page service
 
 Maestro used to run a service and a port for each project's page, each with its own Tailscale paths. One service now runs
@@ -43,22 +53,28 @@ working for now, and a later version will drop them, so move each computer once:
    ```
 2. **Move.** Run it again without `--dry-run`. It saves how each page runs today, stops them, and starts the one service on
    the lowest port they used. If a page doesn't come up, it puts them all back as they were.
-3. **Run the `tailscale serve` commands it prints.** Until you do, the pages can't be reached through Tailscale. The first
-   command removes everything on that port. If something there isn't Maestro's, step 1 names it, so you can put it back.
+3. **Reach your pages again.**
+   - **With Tailscale,** run the `tailscale serve` commands it prints. Until you do, the pages can't be reached. The first
+     command removes everything on that port, so look at `tailscale serve status` before you run it, and put back anything
+     there that isn't Maestro's. Each project's address stays the same, and the address with no project name now opens
+     the first project by name.
+   - **Without Tailscale,** open each project's new address, which it prints too.
 
-Each project's address stays the same. The address with no project name now opens the first project by name. Trakker, your
-agents and the release controllers keep running.
+Trakker, your agents and the release controllers keep running.
 
 It refuses, and changes nothing, if your pages have different owners or addresses, if one has a setting that one service
 can't keep, or if a deploy is still running or restarting pages.
 
-**To undo the move,** run this, then the `tailscale serve` commands it prints:
+**To undo the move,** run this. Then, with Tailscale, run the `tailscale serve` commands it prints, looking at the status
+first as in step 3, or without it, open the new addresses it prints:
 
 ```
 ~/.claude/skills/maestro/bin/maestro-ui-restart --all --undo
 ```
 
-It starts the services it saved. A project you added since never had one, so it prints how to give it one.
+It starts the services it saved. A project you added since never had one, so it prints how to give it one. With Tailscale,
+that project's page needs paths of its own too: run the two `--set-path` commands printed for another project again, with
+this project's name and the port in its own command.
 
 ## Going back
 
@@ -116,7 +132,8 @@ rm ~/Library/LaunchAgents/com.maestro.pages.plist
    TRAIN_PROJECT=PROJECT train controller ping
    ```
 
-   If both answer and the second doesn't say `HALTED`, you're done and nothing was lost.
+   If both answer and the second doesn't say `HALTED`, nothing was lost. Without Tailscale, get each page's
+   [new address](#your-pages-address), and you're done.
 
 Until you run the update again, you stay on that version.
 

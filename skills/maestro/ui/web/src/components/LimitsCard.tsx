@@ -1,11 +1,15 @@
 import { useSyncExternalStore } from "react";
 import { span } from "../lib/format.ts";
+import { LIMIT_TOOLS, type LimitAsks } from "../stores/statsStore.ts";
 import type { LimitRow, LimitWindow } from "../types/api.ts";
 import { useAppStores } from "./AppContext.tsx";
 
 /** #1295: the history line spans the last seven days, one point per hour the watch read. */
 const HISTORY_HOURS = 7 * 24;
 const DAY_MS = 24 * 3600 * 1000;
+
+/** #1688: the rows to refresh before any reading, when the page's state has none. */
+const TOOLS: readonly LimitRow[] = LIMIT_TOOLS.map(([tool, label]) => ({ tool, label, windows: [], history: [] }));
 const SPARK_W = 168;
 const SPARK_H = 36;
 
@@ -104,7 +108,11 @@ function subLine(weekly: LimitWindow | undefined, hours: LimitWindow | undefined
   return parts.join(" · ");
 }
 
-function Row({ row, hotAt }: { readonly row: LimitRow; readonly hotAt: number }) {
+function Row({ row, hotAt, ask }: {
+  readonly row: LimitRow;
+  readonly hotAt: number;
+  readonly ask: LimitAsks[string] | undefined;
+}) {
   const { clockStore } = useAppStores();
   useSyncExternalStore(clockStore.subscribe, clockStore.getSnapshot);  // the ages count on with the page's clock
   const weekly = row.windows.find((w) => w.name === "seven_day");
@@ -112,8 +120,12 @@ function Row({ row, hotAt }: { readonly row: LimitRow; readonly hotAt: number })
   const newest = weekly ?? hours;
   const hoursHot = !!hours && hours.hot;
   return (
-    <div className="lim-row" role="group" aria-label={row.label}>
-      <div className="lim-name">{row.label}</div>
+    <div className="lim-row" role="group" aria-label={row.label} aria-busy={!!ask?.asking}>
+      <div className="lim-name">
+        {row.label}
+        {ask?.asking ? <span className="lim-ask st-muted">Refreshing…</span> : null}
+        {ask?.problem ? <span className="lim-ask lim-problem" role="status">Not refreshed: {ask.problem}</span> : null}
+      </div>
       {newest ? (
         <>
           <div className="lim-main">
@@ -132,11 +144,15 @@ function Row({ row, hotAt }: { readonly row: LimitRow; readonly hotAt: number })
 }
 
 export function LimitsCard() {
-  const { streamStore } = useAppStores();
+  const { statsStore, streamStore } = useAppStores();
+  const asks = useSyncExternalStore(statsStore.subscribe, statsStore.getSnapshot).limitAsks;
   const stream = useSyncExternalStore(streamStore.subscribe, streamStore.getSnapshot);
   const state = stream.state;
   if (!state?.loaded) return null;
   const limits = state.limits ?? null;
+  const asking = Object.values(asks).some((ask) => ask.asking);
+  const rows = limits?.rows ?? (Object.keys(asks).length ? TOOLS : null);
+
   return (
     <section className="card st-panel lim-card" aria-label="Usage limits">
       <div className="st-card-hd">
@@ -144,13 +160,16 @@ export function LimitsCard() {
         <span className="st-muted lim-note">
           {limits ? `Highlighted at ${limits.hot_at}% · one point an hour · dots: an even week's pace` : null}
         </span>
+        <button type="button" className="st-btn lim-refresh" disabled={asking} onClick={() => statsStore.refreshLimits()}>
+          {asking ? "Refreshing…" : "Refresh"}
+        </button>
       </div>
-      {limits ? (
-        limits.rows.map((row) => <Row key={row.tool} row={row} hotAt={limits.hot_at} />)
+      {rows ? (
+        rows.map((row) => <Row key={row.tool} row={row} hotAt={limits?.hot_at ?? 100} ask={asks[row.tool]} />)
       ) : (
         <p className="st-muted lim-empty">
           No usage readings yet. Claude Code&apos;s come from Maestro&apos;s status line once <code>maestro setup</code>{" "}
-          has run and a session replies; Codex&apos;s from its session logs.
+          has run and a session replies; Codex&apos;s from its session logs. Refresh asks each tool now.
         </p>
       )}
     </section>

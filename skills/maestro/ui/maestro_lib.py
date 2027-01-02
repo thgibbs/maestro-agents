@@ -557,9 +557,17 @@ def page_state_read():
 
 
 def page_limits_read():
-    """#1295: the watch's usage limits from maestro.db (read-only), or None."""
+    """#1295: each tool's usage limits (read-only), or None."""
     fn = _opt("page_limits_read")
     return fn(store_path()) if fn is not None else None
+
+
+def refresh_limits(tool):
+    """#1688: ask one tool for its usage now and save it: None, or why it couldn't."""
+    fn = _opt("refresh_limits")
+    if fn is None:
+        raise BorrowMissing("refresh_limits")
+    return fn(tool)
 
 
 def page_urgent_seen_save(entries):

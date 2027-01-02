@@ -21997,7 +21997,7 @@ AGY_MODELS_TIMEOUT_SECONDS = 15  # `agy models` makes a network call: about 1.7 
 
 
 def exec_agy_models():
-    """`agy models`, the one agy command Maestro runs itself: (its output, error). Only gemini_listed_models calls it. A
+    """`agy models`, which Maestro runs itself: (its output, error). Only gemini_listed_models calls it. A
     failure, a timeout or a non-zero exit is an error, never an empty list. agy writes the whole list to stderr, stdout
     empty (live, 1.5.16), so both are read."""
     binary = shutil.which(GEMINI.PROGRAM)
@@ -43958,8 +43958,21 @@ def _page_store_write(path=None):
 
 
 def page_limits_read(path=None):
-    """#1295: the watch's usage limits from maestro.db's snapshot, read-only: {latest, points}, or None when there's no
-    store, no reading yet, or a value of another shape."""
+    """#1295: the usage limits, read-only: {latest, points}, or None when there's no reading yet. The watch's, with any
+    later reading in limits.json over them, so a refresh shows before the watch's next look (#1688)."""
+    limits, saved = watch_limits_read(path), read_limits_file()
+    if not any(saved.values()):
+        return limits
+    latest = dict(limits["latest"]) if limits else {}
+    for tool, windows in saved.items():
+        kept = dict_of(latest.get(tool))
+        latest[tool] = {**kept, **{name: newer_seen(kept.get(name), reading) for name, reading in windows.items()}}
+    return {"latest": latest, "points": limits["points"] if limits else {}}
+
+
+def watch_limits_read(path=None):
+    """The watch's usage limits from maestro.db's snapshot, or None when there's no store, no reading yet, or a value of
+    another shape."""
     db = path or store_path()
     if not os.path.exists(db):
         return None
@@ -66660,7 +66673,8 @@ def cmd_rules(args):
 # `maestro statusline` that command: it shows them and keeps the newest reading in ~/.maestro/limits.json, one file
 # for the machine, since the limits are the account's and not a project's. Codex writes its own on each token_count row
 # (CODEX.rate_limits). The watch reads both once a minute and keeps one point per tool, window and hour in its snapshot
-# for the history line. The sign-in token is never read: only what Claude Code passes the command and what Codex writes.
+# for the history line. The page's Refresh button (#1688) asks each tool itself and saves the answer in the same file.
+# The sign-in token is never read: only what Claude Code passes the command, what Codex writes and what a tool answers.
 
 LIMIT_WINDOWS = ("seven_day", "five_hour")
 LIMIT_LABELS = {"seven_day": "7d", "five_hour": "5h"}
@@ -66669,7 +66683,8 @@ LIMITS_HISTORY_DAYS = 8
 LIMITS_LOCK_SECONDS = 0.3  # how long a status line waits for another session's save before it saves nothing
 LIMITS_CODEX_ROLLOUTS = 5  # the newest rollouts looked through for one that carries a reading
 LIMITS_REFRESH_STATE = {"at": 0.0}
-LIMITS_STATUS_TOOLS = ("claude", "agy")  # the tools whose status line saves to limits.json
+LIMITS_ASK_SECONDS = 20  # a tool's whole answer to Refresh: each took under 2 s live
+LIMITS_SAVED_TOOLS = ("claude", "codex", "agy")  # limits.json's: Codex's is saved by Refresh alone (#1688)
 
 
 def limits_path():
@@ -66677,7 +66692,8 @@ def limits_path():
 
 
 def limit_reading(value):
-    """{used, resets_at, seen_at?} checked, or None: used a percentage from 0 to 1000, resets_at positive epoch seconds."""
+    """{used, resets_at, seen_at?, line?} checked, or None: used a percentage from 0 to 1000, resets_at positive epoch
+    seconds. line is on a refreshed reading (#1688): the percentage a status line last gave for the same window."""
     if not isinstance(value, dict):
         return None
     used, resets = value.get("used"), value.get("resets_at")
@@ -66687,6 +66703,8 @@ def limit_reading(value):
     reading = {"used": float(used), "resets_at": resets}
     if isinstance(value.get("seen_at"), str) and parse_time(value["seen_at"]):
         reading["seen_at"] = value["seen_at"]
+    if isinstance(value.get("line"), float):
+        reading["line"] = value["line"]
     return reading
 
 
@@ -66742,7 +66760,7 @@ def read_limits_file():
         return {}
     return {tool: {name: reading for name in LIMIT_WINDOWS
                    if (reading := limit_reading(dict_of(windows).get(name))) and "seen_at" in reading}
-            for tool, windows in data.items() if tool in LIMITS_STATUS_TOOLS and isinstance(windows, dict)}
+            for tool, windows in data.items() if tool in LIMITS_SAVED_TOOLS and isinstance(windows, dict)}
 
 
 @contextlib.contextmanager
@@ -66776,13 +66794,20 @@ def limits_lock():
 
 def merge_status_limits(before, found, now):
     """(merged windows, changed). A reading that wins is stamped now, but the same percentage and reset as the saved one
-    keeps its first seen_at: an idle session's line runs again with the payload it last had, which is no new reading."""
+    keeps its first seen_at: an idle session's line runs again with the payload it last had, which is no new reading.
+    Nor is it after a refresh, which can find a lower percentage than that payload's: line remembers that one until a
+    status line passes it or the window resets."""
     merged, changed = dict(before), False
     for name, reading in found.items():
         old = before.get(name)
-        if newer_limit(old, reading) is reading and not (
-                old is not None and (old["used"], old["resets_at"]) == (reading["used"], reading["resets_at"])):
-            merged[name], changed = dict(reading, seen_at=iso(now)), True
+        if newer_limit(old, reading) is not reading:
+            continue
+        line = old.get("line") if old is not None and old["resets_at"] == reading["resets_at"] else None
+        if old is not None and old["resets_at"] == reading["resets_at"] and reading["used"] in (old["used"], line):
+            continue
+        merged[name], changed = dict(reading, seen_at=iso(now)), True
+        if line is not None and line > reading["used"]:
+            merged[name]["line"] = line
     return merged, changed
 
 
@@ -66861,6 +66886,150 @@ def limits_state_ok(value):
                     for key, point in value["points"].items()))
 
 
+def claude_live_limits(message):
+    """{window: {used, resets_at}} from the `/usage` line of Claude Code's stream, whose usage_report has the numbers the
+    text shows (seen on 2.1.358), or None for any other line. ValueError, with its text, when the run failed."""
+    if message.get("type") == "result" and message.get("is_error"):
+        raise ValueError(text_of(message.get("result")))
+    if "usage_report" not in message:
+        return None
+    found = {}
+    for one in dict_of(dict_of(message["usage_report"]).get("rate_limits")).get("limits") or []:
+        one = dict_of(one)
+        name = ("seven_day" if one.get("kind") == "weekly_all"
+                else "five_hour" if one.get("group") == "session" and not one.get("scope") else None)
+        resets = parse_time(one["resets_at"]) if isinstance(one.get("resets_at"), str) else None
+        reading = limit_reading({"used": one.get("percent"), "resets_at": round(resets.timestamp())}) if name and resets else None
+        if reading:
+            found[name] = reading
+    return found
+
+
+def agy_live_limits(message):
+    """{window: {used, resets_at}} from `agy usage --json`: the status line's buckets, listed by group.
+    ValueError, with its text, when its status isn't success."""
+    if str(message.get("status") or "SUCCESS").upper() != "SUCCESS":
+        given = [message.get(field) for field in ("error", "message", "status_message", "response")]
+        raise ValueError(next(filter(None, (text_of(dict_of(one).get("message")) or text_of(one) for one in given)), ""))
+    groups = dict_of(dict_of(message.get("command")).get("data")).get("groups") or []
+    buckets = [dict_of(bucket) for group in groups for bucket in dict_of(group).get("buckets") or []]
+    return agy_status_limits({"quota": {bucket["id"]: bucket for bucket in buckets if isinstance(bucket.get("id"), str)}})
+
+
+# #1688: how each tool is asked for its usage now: (program, arguments, the messages to send it, what reads each line of
+# its answer). None makes a model call or keeps a session, tried live on 2027-01-01. Claude Code runs without the
+# owner's hooks, so it never registers as an agent.
+LIMITS_ASKS = {
+    "claude": (CLAUDE.PROGRAM, ("-p", "/usage", "--safe-mode", "--tools", "", "--no-session-persistence",
+                                "--output-format", "stream-json", "--verbose"), (), claude_live_limits),
+    "codex": (CODEX.PROGRAM, CODEX.LIMITS_ARGS, CODEX.LIMITS_REQUESTS, CODEX.live_limits),
+    "agy": (GEMINI.PROGRAM, ("usage", "--json"), (), agy_live_limits),
+}
+
+
+# Why a tool failed, in fixed words: its own text can hold part of a key, so it's never shown (as CODEX.api_error_words).
+LIMITS_FAILURES = (
+    (re.compile(r"(?i)\b(?:sign(?:ed)?[ -]?in|log(?:ged)?[ -]?in|auth\w*|unauthorized|api key|401)\b"), "it isn't signed in"),
+    (re.compile(r"(?i)\b(?:429|rate.limit(?:ed)?|too many requests)\b"), "it was asked too often; try again later"),
+    (re.compile(r"(?i)\b(?:unknown|unrecognized|unexpected|invalid) (?:option|argument|command|subcommand|flag)|method not found"),
+     "this version can't give its usage"),
+    (re.compile(r"(?i)\b(?:network|connect\w*|offline|unreachable|timed out|ENOTFOUND|resolve host|no such host)\b"),
+     "it can't reach its service"),
+)
+
+
+def ask_limits(tool):
+    """({window: {used, resets_at, seen_at}}, None) from the tool itself, or (None, why not in a few words). An answer
+    counts once the tool has ended well, and is stamped when it came. It runs in its own process group, which is killed
+    at the time limit, so a wrapper's child never outlives it."""
+    program, arguments, messages, read = LIMITS_ASKS[tool]
+    try:
+        binary, path = REVIEW._resolve_binary(program, "")
+    except REVIEW.Problem:
+        binary, path = shutil.which(program), os.environ.get("PATH", "")
+    if not binary:
+        return None, f"{program} isn't installed here"
+    env = {**REVIEW.reviewer_env(path),
+           **{key: os.environ[key] for key in ("CLAUDE_CONFIG_DIR", "CODEX_HOME") if key in os.environ}}
+    folder = os.path.dirname(limits_path())
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    proc = subprocess.Popen([binary, *arguments], cwd=folder, env=env, stdin=subprocess.PIPE if messages else subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
+                            start_new_session=True)
+    late, said = threading.Event(), []
+
+    def stop():
+        late.set()
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+
+    def drain():
+        """Its stderr, kept in memory alone and only its start: it can name a token."""
+        said.append(proc.stderr.read(10000))
+        while proc.stderr.read(65536):
+            pass
+
+    timer, drained = threading.Timer(LIMITS_ASK_SECONDS, stop), threading.Thread(target=drain, daemon=True)
+    timer.start()
+    drained.start()
+    found = refused = None
+    try:
+        with proc:  # closes its pipes and waits for it, whatever happens here
+            with contextlib.suppress(OSError):  # it ended before it was asked
+                if messages:
+                    proc.stdin.write("".join(json.dumps(message) + "\n" for message in messages))
+                    proc.stdin.flush()
+            for line in proc.stdout:  # to its end: Claude Code's result, after its usage, can still be an error
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    continue
+                try:
+                    answer = read(message) if isinstance(message, dict) else None
+                except ValueError as error:
+                    answer, refused = {}, str(error)
+                if answer is not None and found is None:
+                    found = {name: dict(reading, seen_at=iso(now_utc())) for name, reading in answer.items()}
+                    if messages:
+                        with contextlib.suppress(OSError):
+                            proc.stdin.close()  # what ends Codex's server
+            drained.join()
+    finally:
+        timer.cancel()
+    if late.is_set():
+        return None, f"no answer in {LIMITS_ASK_SECONDS} seconds"
+    if found and refused is None and proc.returncode == 0:
+        return found, None
+    if refused is None and proc.returncode == 0:
+        return None, "no plan usage in its answer; it may be signed out"
+    reason = refused or said[0]
+    return None, next((words for pattern, words in LIMITS_FAILURES if pattern.search(reason)),
+                      f"it stopped with an error (exit {proc.returncode})" if proc.returncode else "it gave an error")
+
+
+def refresh_limits(tool):
+    """Ask one tool for its usage now and save it (#1688). None, or why it couldn't, with the saved reading kept. The
+    answer is the account's own, so it's a new reading even at the same or a lower percentage, unlike a status line's;
+    only one saved after the answer came stands over it."""
+    try:
+        found, problem = ask_limits(tool)
+        if problem:
+            return problem
+        with limits_lock() as held:
+            if not held:
+                return "the reading couldn't be saved"
+            saved = read_limits_file()
+            kept = saved.get(tool, {})
+            fresh = {name: newer_seen(kept.get(name), reading) for name, reading in found.items()}
+            for name, old in kept.items():
+                if name in found and fresh[name] is found[name] and old["resets_at"] == fresh[name]["resets_at"]:
+                    fresh[name]["line"] = old.get("line", old["used"])
+            write_json_file(limits_path(), {**saved, tool: {**kept, **fresh}})
+    except (OSError, REVIEW.Problem) as error:
+        return cut(str(error), 120)
+    return None
+
+
 def watch_refresh_limits(state, force=False):
     """The watch's read of each tool's limits, once a minute: the newest reading as latest, and one point per tool,
     window and hour, keyed by the hour the reading was taken, so an hour with no new reading adds none. Points older than
@@ -66872,7 +67041,10 @@ def watch_refresh_limits(state, force=False):
     try:
         limits = state.get("limits") if limits_state_ok(state.get("limits")) else {"latest": {}, "points": {}}
         saved = read_limits_file()
-        readings = {"claude": saved.get("claude", {}), "codex": codex_limits(), "agy": saved.get("agy", {})}
+        codex = dict(saved.get("codex", {}))
+        for name, reading in codex_limits().items():
+            codex[name] = newer_seen(codex.get(name), reading)
+        readings = {"claude": saved.get("claude", {}), "codex": codex, "agy": saved.get("agy", {})}
         latest, points = dict(limits["latest"]), dict(limits["points"])
         for tool, windows in readings.items():
             if windows:

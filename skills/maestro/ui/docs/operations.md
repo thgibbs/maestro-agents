@@ -296,6 +296,14 @@ started, how long it took, how it ended and its exit code, never its output. A t
 looking things up: a change to production goes through a production write. `tools` in a project file:
 [release configuration](../../../../release/docs/configuration.md).
 
+**Refresh on the Limits card** (#1688, `refresh_limits` in `maestro_cli.py`). The button sends `POST /api/limits/refresh`
+once for each tool, and the page server asks that tool for its account's usage: `claude -p /usage`, the
+`account/rateLimits/read` request of `codex app-server`, and `agy usage --json`. None makes a model call, keeps a session or
+shows Maestro a sign-in token. Each has 20 seconds, then its process group is killed. The answer goes to
+`~/.maestro/limits.json`, stamped with the time it came. A tool that fails keeps its old reading, and its row
+says why in fixed words, never the tool's own text, which can hold part of a key. Nothing else starts a
+refresh: between presses, readings come from the status lines and Codex's session logs as before.
+
 ## Files
 
 `server.py` HTTP and the refresher; `data.py` agents, issue chip, parked times; `chat.py` transcript, Maestro detection,
@@ -308,6 +316,7 @@ train facts and attachments store paths; `static/` the served static assets (min
 the train-published JavaScript bundle served at `/static/app.js`; `web/` the React 19 + TypeScript source (`src/`), Vite config, and Vitest suites (`tests/`). The chat log publishes each refresh as one immutable
 snapshot (`ChatLog.snapshot`), so a poll never sees a new sequence number beside old entries. The snapshot carries
 the mark the outbox is shown against ([One bubble per send](delivery.md#the-write-path)). Writes: `ui.json`, `ui.lock`, the outbox (maestro.db's `outbox_events` table, which the CLI makes:
-[the outbox](delivery.md#the-write-path)) and its lock, `ui-tools.jsonl` and the `chat-photos/` store, all in the state folder. Read only outside them: Maestro's transcript, the rest of maestro.db (the queue, the inbox, the watch's age), the names file,
+[the outbox](delivery.md#the-write-path)) and its lock, `ui-tools.jsonl` and the `chat-photos/` store, all in the state folder; and, for the whole machine, `~/.maestro/limits.json`
+and its `limits.json.lock` (the Limits card's Refresh). Read only outside them: Maestro's transcript, the rest of maestro.db (the queue, the inbox, the watch's age), the names file,
 the release controller's `facts-latest.json`, the attachments store and, with `--project`, that project's `project.json`. Nothing under `~/.claude/skills/maestro/` but this directory, `bin/maestro-ui` and
 `bin/maestro-ui-restart` (`restart.py`, which also appends to `ui.log` in the state folder).

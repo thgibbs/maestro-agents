@@ -421,6 +421,43 @@ def context_size(rows):
 RATE_LIMIT_WINDOWS = {10080: "seven_day", 300: "five_hour"}
 
 
+def limit_windows(limits, minutes_key, used_key, resets_key):
+    """{window: {used, resets_at}} of a limits block's primary and secondary, whose keys a rollout and the app server
+    spell differently."""
+    found = {}
+    for place in ("primary", "secondary"):
+        one = limits.get(place) if isinstance(limits.get(place), dict) else {}
+        name = RATE_LIMIT_WINDOWS.get(one.get(minutes_key))
+        used, resets = one.get(used_key), one.get(resets_key)
+        if (name and isinstance(used, (int, float)) and not isinstance(used, bool) and 0 <= used <= 1000
+                and isinstance(resets, int) and not isinstance(resets, bool) and resets > 0):
+            found[name] = {"used": float(used), "resets_at": resets}
+    return found
+
+
+# #1688: what the app server is asked for the account's limits now: the read alone. The same protocol has a request that
+# spends a rate-limit reset credit, which Maestro never sends. Plugins are off for the run: the server otherwise starts
+# updating them, and leaves half a download behind when it's closed.
+LIMITS_ARGS = ("app-server", "--disable", "plugins")
+LIMITS_REQUESTS = ({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "maestro", "version": "1"}}},
+                   {"method": "initialized"}, {"id": 2, "method": "account/rateLimits/read"})
+
+
+def live_limits(message):
+    """{window: {used, resets_at}} from the app server's answer to the read, or None for any other message. ValueError,
+    with Codex's text, when it refused."""
+    if message.get("id") not in (1, 2) or "method" in message:
+        return None
+    if "error" in message:
+        error = message["error"]
+        raise ValueError(str(error.get("message") or "") if isinstance(error, dict) else "")
+    if message["id"] == 1:
+        return None
+    result = message.get("result")
+    limits = result.get("rateLimits") if isinstance(result, dict) else None
+    return limit_windows(limits if isinstance(limits, dict) else {}, "windowDurationMins", "usedPercent", "resetsAt")
+
+
 def rate_limits(rows):
     """({window: {used, resets_at}}, the row's timestamp) from the newest token_count row carrying rate_limits, or
     ({}, None) when none does."""
@@ -429,14 +466,7 @@ def rate_limits(rows):
         limits = payload.get("rate_limits") if payload.get("type") == "token_count" else None
         if row.get("type") != "event_msg" or not isinstance(limits, dict):
             continue
-        found = {}
-        for place in ("primary", "secondary"):
-            one = limits.get(place) if isinstance(limits.get(place), dict) else {}
-            name = RATE_LIMIT_WINDOWS.get(one.get("window_minutes"))
-            used, resets = one.get("used_percent"), one.get("resets_at")
-            if (name and isinstance(used, (int, float)) and not isinstance(used, bool) and 0 <= used <= 1000
-                    and isinstance(resets, int) and not isinstance(resets, bool) and resets > 0):
-                found[name] = {"used": float(used), "resets_at": resets}
+        found = limit_windows(limits, "window_minutes", "used_percent", "resets_at")
         if found:
             return found, row.get("timestamp") if isinstance(row.get("timestamp"), str) else None
     return {}, None

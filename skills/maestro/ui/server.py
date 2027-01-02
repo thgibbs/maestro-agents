@@ -254,7 +254,7 @@ API_ROUTES = frozenset(("/api/open-items/source", "/api/open-items/history", "/a
                         INITIATIVE_ATTACHMENT_UPLOAD, "/api/initiative/attachment/remove",
                         "/api/unblock", "/api/urgent/seen", "/api/chat/seen", "/api/writes/dismiss",
                         "/api/settings", "/api/trakker/restart", "/api/trakker/restart/dismiss", "/api/trakker/start",
-                        "/api/self-update", "/api/self-update/dismiss", "/api/tools/run", PHOTO_UPLOAD))
+                        "/api/self-update", "/api/self-update/dismiss", "/api/tools/run", "/api/limits/refresh", PHOTO_UPLOAD))
 
 
 def api_timing_path(method, path):
@@ -2752,6 +2752,17 @@ class App:
         self.publish()
         return 200, {"ok": True, "urgent_seen": seen}
 
+    def refresh_limits(self, body):
+        """POST /api/limits/refresh {tool}: ask that tool for its usage now (#1688). Answers once the page's state has the
+        new reading, or with why there's none."""
+        if set(body) != {"tool"} or body["tool"] not in [tool for tool, _label in data.LIMIT_TOOLS]:
+            return 400, {"error": "Expected one tool"}
+        problem = maestro_lib.refresh_limits(body["tool"])
+        if problem:
+            return 502, {"error": problem}
+        self.publish()
+        return 200, {"ok": True}
+
     def save_tab_seen(self, body):
         """POST /api/chat/seen {tab, mark}: how far the owner has seen Chat or Status, for every device (#1665)."""
         tab, mark = body.get("tab"), body.get("mark")
@@ -3255,6 +3266,8 @@ def make_handler(app):
                     return self._send(400, {"error": "Expected a tool's name only"})
                 login = self.headers.get(LOGIN_HEADER) if app.tailnet else None  # the guard checked there's just one
                 return self._send(*app.tools.start(body["name"], login=login))
+            if path == "/api/limits/refresh":
+                return self._send(*app.refresh_limits(body))
             if path == "/api/self-update":
                 return self._send(*app.start_update())
             if path == "/api/self-update/dismiss":

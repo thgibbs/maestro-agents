@@ -40,8 +40,9 @@ overlap if you use both:
 ## What it contacts
 
 Maestro sends no usage data anywhere. It reaches GitHub, through `git` and `gh`, for your repos and to see whether there's a
-newer version. The agents it starts contact their own providers, as they do without it. The page is only on your own
-machine, unless you publish it to your Tailscale network.
+newer version. The agents it starts contact their own providers, as they do without it. Pressing Refresh on the page's
+Limits card makes each of Claude Code, Codex and agy that's installed ask its own provider for your plan usage, even with
+no agent running. The page is only on your own machine, unless you publish it to your Tailscale network.
 
 ## Read more
 

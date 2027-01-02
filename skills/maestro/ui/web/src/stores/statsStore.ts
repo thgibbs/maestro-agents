@@ -17,6 +17,12 @@ export const STATS_POLL_MS = 500;
 export const STATS_CLIENT_FRESH_MS = 25_000;
 const STATS_CLIENT_MAX_CACHE = 24;
 
+/** #1688: the tools the Limits card's Refresh asks. */
+export const LIMIT_TOOLS = [["claude", "Claude Code"], ["codex", "Codex"], ["agy", "agy (Gemini)"]] as const;
+
+/** How each tool's refresh stands: asking, or why it failed. A tool that answered has neither; none is empty. */
+export type LimitAsks = Readonly<Record<string, { readonly asking: boolean; readonly problem?: string }>>;
+
 export interface StatsSnapshot {
   readonly days: StatsWindow;
   readonly runtime: StatsRuntimeFilter;
@@ -36,6 +42,7 @@ export interface StatsSnapshot {
   readonly refreshing: boolean;
   readonly data: StatsResponse | null;
   readonly error: string | null;
+  readonly limitAsks: LimitAsks;
 }
 
 export interface StatsStoreConfig {
@@ -53,6 +60,8 @@ export interface StatsStore {
   subscribe(listener: () => void): () => void;
   ensureLoaded(): Promise<void>;
   refresh(): Promise<void>;
+  /** #1688: ask every tool for its usage now. Does nothing while any is still being asked. */
+  refreshLimits(): void;
   setDays(days: StatsWindow): Promise<void>;
   setRuntime(runtime: StatsRuntimeFilter): Promise<void>;
   setRole(role: StatsRoleFilter): Promise<void>;
@@ -99,6 +108,7 @@ export function createStatsStore(config: StatsStoreConfig): StatsStore {
   let refreshing = false;
   let data: StatsResponse | null = null;
   let error: string | null = null;
+  let limitAsks: LimitAsks = {};
 
   const cache = new Map<string, { readonly data: StatsResponse; readonly at: number }>();
   const listeners = new Set<() => void>();
@@ -138,6 +148,7 @@ export function createStatsStore(config: StatsStoreConfig): StatsStore {
       refreshing,
       data,
       error,
+      limitAsks,
     });
   }
 
@@ -286,6 +297,29 @@ export function createStatsStore(config: StatsStoreConfig): StatsStore {
     await fetchStats(true);
   }
 
+  async function askLimits(tool: string): Promise<void> {
+    let problem: string | undefined;
+    try {
+      await apiClient.request("/api/limits/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tool }),
+      });
+    } catch (e: unknown) {
+      problem = e instanceof Error ? e.message : String(e);
+    }
+    if (disposed) return;
+    limitAsks = { ...limitAsks, [tool]: { asking: false, ...(problem ? { problem } : {}) } };
+    emit();
+  }
+
+  function refreshLimits(): void {
+    if (Object.values(limitAsks).some((ask) => ask.asking)) return;
+    limitAsks = Object.fromEntries(LIMIT_TOOLS.map(([tool]) => [tool, { asking: true }]));
+    emit();
+    for (const [tool] of LIMIT_TOOLS) void askLimits(tool);
+  }
+
   async function setDays(next: StatsWindow): Promise<void> {
     if (days === next && state === "ok" && !error) return;
     days = next;
@@ -391,6 +425,7 @@ export function createStatsStore(config: StatsStoreConfig): StatsStore {
     },
     ensureLoaded,
     refresh,
+    refreshLimits,
     setDays,
     setRuntime,
     setRole,
